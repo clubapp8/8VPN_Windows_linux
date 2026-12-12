@@ -29,7 +29,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from gateway import ShareGateway
 
 APP_NAME = "8VPN"
-VERSION = "8.10"
+VERSION = "8.10.1"
 AETHER_CORE_VERSION = "v2.8.8"   # the Aether core (clubapp8/8_Aether) shown in Settings and About
 TELEGRAM = "https://t.me/Clubapp8"
 
@@ -1530,6 +1530,9 @@ def singbox_config(s, stack=None) -> dict:
         "inbounds": [{
             "type": "tun", "tag": "tun-in", "interface_name": "8VPN",
             "address": addr, "mtu": s.mtu_v(), "auto_route": True, "stack": stack or s.tun_stack,
+            # Windows asks every adapter for a name at the same time, and the (filtered) answer of the real
+            # adapter can win. strict_route closes that path so every lookup goes through the TUN.
+            **({"strict_route": True} if IS_WIN else {}),
         }],
         "outbounds": [
             {"type": "socks", "tag": "proxy", "server": LOCAL["host"], "server_port": exit_port(s), "version": "5"},
@@ -2723,6 +2726,7 @@ class Controller(QObject):
             if self._tun_ready():
                 self._sleep(0.3)   # let it finish installing the routes
                 self._log(f"TUN is up ({time.time() - t0:.1f} s)")
+                self._flush_dns()
                 return proc.poll() is None
             self._sleep(0.08)
         if self._stop.is_set():
@@ -2730,6 +2734,17 @@ class Controller(QObject):
         # No adapter seen but the process lives: accept, the monitor will notice real trouble.
         self._log("sing-box is running but its adapter was not seen in 20 s")
         return proc.poll() is None
+
+    def _flush_dns(self):
+        """Windows: clears the resolver cache once the TUN is up, so a failed lookup made before the tunnel
+        existed is not served again. (A browser's own cache is not reachable from here.)"""
+        if not IS_WIN:
+            return
+        try:
+            subprocess.run(["ipconfig", "/flushdns"], capture_output=True, creationflags=NO_WINDOW, timeout=10)
+            self._log("DNS cache cleared")
+        except Exception:
+            pass
 
     def _stop_tun(self):
         """Stops sing-box only (core and gateway stay)."""

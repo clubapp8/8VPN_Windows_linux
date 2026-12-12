@@ -28,7 +28,7 @@ env:
   FXCORE_REPO: ${{ inputs.fxcore_repo || 'armanlife/arman-vpn-client' }}
   FXCORE_REF: ${{ inputs.fxcore_ref || '984fcea2a2380bb9f591a52d60accb70f5726a7d' }}
   FXCORE_VERSION: "1.0.22"
-  APP_VERSION: "8.10"
+  APP_VERSION: "8.10.1"
   TARGET_OS: linux
   # Everything is built on Ubuntu 22.04 (glibc 2.35), so the programs also run on older distributions.
 
@@ -185,7 +185,7 @@ jobs:
       - name: Install Python packages
         run: pip install -r requirements.txt pyinstaller
 
-      # Release tag, core.VERSION (used by check_update) and APP_VERSION must agree: tag v8.10 <-> 8.10.
+      # Release tag, core.VERSION (used by check_update) and APP_VERSION must agree: tag v8.10.1 <-> 8.10.1.
       - name: Check version consistency
         run: |
           python - <<'PY'

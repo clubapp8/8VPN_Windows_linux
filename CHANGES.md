@@ -1,3 +1,11 @@
+# 8VPN Windows 8.10.1
+
+- Fix: Firefox, Chrome and other apps said "Couldn't find host" for some sites although the tunnel was connected. Windows asks every adapter for a name at the same time and the filtered answer of the real adapter could win.
+  - `core.py` `singbox_config`: the TUN now has `strict_route` on Windows, so every lookup goes through the tunnel.
+  - `core.py` `_flush_dns()`: once the TUN is up, `ipconfig /flushdns` clears the Windows resolver cache (a failed lookup made before the tunnel existed is not served again). A browser's own DNS cache cannot be cleared from the app.
+- Version 8.10.1 in `core.py`, both workflows, installer.
+- Check on a real PC: normal browsing, Telegram, split tunnel (include / exclude) and LAN access still work with `strict_route`.
+
 # 8VPN Linux build (8.10)
 
 New: the same app now builds for Linux (x86-64) - `.deb` and `.tar.gz` from `.github/workflows/linux.yml` (the Windows workflow is unchanged).
