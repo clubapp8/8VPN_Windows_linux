@@ -540,6 +540,9 @@ jobs:
           python tools/test_lantern_switch.py
           python tools/test_helpers.py
           python tools/test_v2_links.py
+          python tools/test_v2_store.py
+          python tools/test_v2_run.py
+          python tools/test_v2_ui.py
 
       - name: Build folder version
         run: |

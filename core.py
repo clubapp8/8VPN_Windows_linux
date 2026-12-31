@@ -28,6 +28,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 import engine_lantern
 import engine_openrung
+import engine_v2ray
 import engine_warp
 
 from gateway import ShareGateway
@@ -198,8 +199,8 @@ PROTOCOLS = [
 
 TOR_PORT, PSIPHON_PORT = 1820, 1821
 AETHER_FX_PORT = 1823   # internal SOCKS5 port of Aether when it feeds the Firefox core (Aether -> Firefox); loopback only
-AETHER_HV_PORT = 1824   # SOCKS5 port of the handshake helper (OpenRung / Lantern / Tor / Firefox); loopback only
-HELPER_MODES = ("off", "psiphon", "openrung", "lantern", "tor", "firefox")
+AETHER_HV_PORT = 1824   # SOCKS5 port of the handshake helper (OpenRung / Lantern / Tor / Firefox / V2Ray); loopback only
+HELPER_MODES = ("off", "psiphon", "openrung", "lantern", "tor", "firefox", "v2ray")
 
 
 class Route:
@@ -232,6 +233,8 @@ ROUTES = {r.name: r for r in (
     Route("warp", "warp", 0, 0, 0, 0, "WARP"),
     # OpenRung volunteer relays (orcore + its own sing-box). "aether_openrung" = Aether feeds orcore (-upstream).
     Route("openrung", "openrung", 0, 0, 1, 0, "OpenRung"),
+    # The user's own V2Ray proxies (engine_v2ray, run by sing-box), on their own.
+    Route("v2ray", "v2ray", 0, 0, 1, 0, "V2Ray"),
     Route("aether_openrung", "aether", 0, 0, 0, 0, "Aether → OpenRung"),
     # Lantern (lancore, with its own built-in sing-box): never chained.
     Route("lantern", "lantern", 0, 0, 1, 0, "Lantern"),
@@ -260,9 +263,13 @@ def uses_lantern(s) -> bool:
     return route_of(s).name == "lantern"
 
 
+def uses_v2ray(s) -> bool:
+    return route_of(s).name == "v2ray"
+
+
 def mixed_port(s) -> bool:
-    """orcore and lancore: one loopback port that serves SOCKS5 and HTTP; other devices use "share all"."""
-    return uses_openrung(s) or uses_lantern(s)
+    """orcore, lancore and the V2Ray sing-box: one loopback port that serves SOCKS5 and HTTP; other devices use "share all"."""
+    return uses_openrung(s) or uses_lantern(s) or uses_v2ray(s)
 
 
 # The two separate Lantern set-ups (LanternProfile.kt): the Lantern route and the handshake helper. Each has its
@@ -277,6 +284,27 @@ def lantern_dir(profile: str = "lantern") -> str:
 def lantern_options(s, profile: str = "lantern") -> dict:
     """lancore's "connect" options of one profile (without the server)."""
     return {k: getattr(s, f"{profile}_{k}") for k in ("smart", "ad_block", "skip_direct")}
+
+
+_v2_stores = {}
+
+
+def v2_store() -> "engine_v2ray.Store":
+    """The saved V2Ray proxies; one object per folder, so that its lock covers every writer."""
+    path = os.path.join(DATA_DIR, "v2helper")
+    if path not in _v2_stores:
+        _v2_stores[path] = engine_v2ray.Store(path)
+    return _v2_stores[path]
+
+
+def v2_core(log) -> "engine_v2ray.V2rayCore":
+    return engine_v2ray.V2rayCore(SINGBOX_EXE, os.path.join(DATA_DIR, "v2helper"), log,
+                                  env=child_env(), creationflags=NO_WINDOW)
+
+
+def v2_tester(log, on_progress=lambda p: None) -> "engine_v2ray.Tester":
+    """The delay test of all proxies for the window."""
+    return engine_v2ray.Tester(lambda: v2_core(log), v2_store(), log, on_progress)
 
 
 def openrung_dir() -> str:
@@ -2383,6 +2411,10 @@ class Controller(QObject):
         self._fx = None                  # FirefoxCore of this session (routes firefox / aether_firefox)
         self._or = None                  # OpenRungCore of this session (routes openrung / aether_openrung)
         self._lantern = None             # LanternCore of this session (route lantern)
+        self._v2 = None                  # V2rayCore of this session (route v2ray or the V2Ray helper)
+        self._v2_rescan_due = False      # the link dropped: test the proxies again before the next start
+        self._v2_changed = threading.Event()   # another proxy was picked while connected
+        self._v2_rescanned = False       # the one new test allowed until a connection works again is used
         self._hv = ""                    # handshake helper that is running beside Aether ("" = none)
         self._hv_tor = None              # its process when that helper is Tor (a second Aether)
         self._fx_chained = False         # route firefox: Mozilla was not reachable directly, Aether feeds fxcore now
@@ -2442,6 +2474,15 @@ class Controller(QObject):
         if self.phase == "connected" and route_of(self.cfg()).family == "aether":
             self._rescan.set()
 
+    def v2_changed(self):
+        """The window changed which V2Ray proxy is to be used: reconnect if this session is running them."""
+        if self.phase == "connected" and self._v2 is not None:
+            self._v2_changed.set()
+
+    def v2_tunnel(self):
+        """SOCKS5 (host, port) of the running connection for subscription downloads, else None."""
+        return (LOCAL["host"], exit_port(self.cfg())) if self.phase == "connected" else None
+
     def shutdown(self):
         """Blocking stop for application exit. Runs once: quit_app, aboutToQuit and main() all call it."""
         if self._closing:
@@ -2489,6 +2530,7 @@ class Controller(QObject):
         self._psi_slot = 0
         self._net_changed.clear()
         clear_cache_if_new_network(self._log)
+        self._v2_rescan_due = self._v2_rescanned = False
         watch_stop = threading.Event()
         threading.Thread(target=self._watch_net, args=(watch_stop,), daemon=True, name="8vpn-netwatch").start()
         if s.keep_awake:
@@ -2507,6 +2549,7 @@ class Controller(QObject):
                 fresh = cycle > 0 or force_fresh
                 force_fresh = False
                 self._log(f"Starting core, attempt {attempt} of {tries}" + (" (fresh scan)" if fresh else ""))
+                self._v2_changed.clear()
                 ok = self._bring_up(s, fresh)
                 if self._stop.is_set():
                     break
@@ -2532,6 +2575,12 @@ class Controller(QObject):
                     self.exit_info.emit("")
                     self.speed.emit(-1)
                     self._teardown()
+                    if reason == "v2_changed":   # the new choice is read by the next start
+                        self._log("V2Ray: the proxy choice changed, reconnecting")
+                        self._sleep(0.5)
+                        continue
+                    if uses_v2ray(s) or helper_proxy(s) == "v2ray":
+                        self._v2_rescan_due = True
                     if reason == "network":
                         # Wi-Fi <-> Ethernet (or a new router / another operator): the old sockets are
                         # dead, and the gateway and server name that suited the old network may be a
@@ -2636,7 +2685,7 @@ class Controller(QObject):
                 raise Fatal("core_missing")
             if not os.path.isfile(engine_warp.config_path(DATA_DIR)):
                 raise Fatal("warp_err_no_identity")
-        elif route_of(s).name not in ("openrung", "lantern"):
+        elif route_of(s).name not in ("openrung", "lantern", "v2ray"):
             exe = AETHER250_EXE if route_of(s).name == "warp" else aether_exe(s)
             if not os.path.exists(exe) and (not fx_route or route_of(s).name == "aether_firefox"):
                 raise Fatal("core_missing")
@@ -2645,6 +2694,8 @@ class Controller(QObject):
         if uses_openrung(s) and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
             raise Fatal("core_missing")
         helper = helper_proxy(s)
+        if (uses_v2ray(s) or helper == "v2ray") and not os.path.exists(SINGBOX_EXE):
+            raise Fatal("v2_err_missing")
         if helper == "lantern" and not os.path.exists(LANCORE_EXE):
             raise Fatal("lantern_err_missing")
         if helper == "openrung" and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
@@ -2712,6 +2763,10 @@ class Controller(QObject):
             if s.socks_share or s.http_share:
                 self._log('Lantern: SOCKS/HTTP sharing is not available, use "share all"')
             return self._launch_lantern(s)
+        if uses_v2ray(s):
+            if s.socks_share or s.http_share:
+                self._log('V2Ray: SOCKS/HTTP sharing is not available, use "share all"')
+            return self._launch_v2ray(s)
         if r.name == "openrung":
             return self._launch_openrung(s)
         if r.name == "aether_openrung":
@@ -2754,7 +2809,7 @@ class Controller(QObject):
         return self._launch_aether(s, fresh)
 
     def _launch_with_helper(self, s, fresh: bool) -> bool:
-        """OpenRung, Lantern, Tor or Firefox VPN on its own port first; Aether then makes its handshake through it
+        """OpenRung, Lantern, Tor, Firefox VPN or V2Ray on its own port first; Aether then makes its handshake through it
         (TunnelService.startWithHelper)."""
         mode = helper_proxy(s)
         self._stop_helper()
@@ -2772,6 +2827,9 @@ class Controller(QObject):
                 return False
         elif mode == "lantern":   # its own account and server; no quota alert or route switch for it
             if not self._run_lantern(own, own.lantern_hs_server, "lantern_hs"):
+                return False
+        elif mode == "v2ray":
+            if not self._launch_v2ray(own):
                 return False
         elif not self._launch_openrung(own):
             return False
@@ -2808,12 +2866,15 @@ class Controller(QObject):
             self._stop_or()
         elif mode == "firefox":
             self._stop_fx()
+        elif mode == "v2ray":
+            self._stop_v2()
 
     def _helper_dead(self) -> bool:
         """A helper that is meant to be running has exited (Android ChainCore.alive)."""
         if self._hv == "tor":
             return self._hv_tor is None or self._hv_tor.poll() is not None
-        c = {"lantern": self._lantern, "openrung": self._or, "firefox": self._fx}.get(self._hv)
+        c = {"lantern": self._lantern, "openrung": self._or, "firefox": self._fx,
+             "v2ray": self._v2}.get(self._hv)
         return bool(self._hv) and (c is None or not c.alive)
 
     FX_MIN_BPS = 20 * 1024   # below this the direct Mozilla path counts as throttled (bytes/s)
@@ -2931,6 +2992,68 @@ class Controller(QObject):
 
     def _stop_lantern(self):
         c, self._lantern = self._lantern, None
+        if c is not None:
+            c.stop()
+
+    def _launch_v2ray(self, s) -> bool:
+        """sing-box with the user's proxies; up once a real request has gone through it. In automatic mode, when
+        nothing answers, the proxies are tested again (once) and it starts over (TunnelService.startV2ray)."""
+        self._stop_v2()
+        store = v2_store()
+        store.log = self._log
+        try:
+            data = store.load()
+        except OSError as e:
+            self._log(f"V2Ray: the proxy list could not be read: {e}")
+            return False
+        may_rescan = not data["selected"] and len(engine_v2ray.all_links(data)) > 1
+        core = v2_core(self._log)
+        if may_rescan and self._v2_rescan_due:
+            self._rescan_v2ray(core, store)
+        first = engine_v2ray.FIRST_LIMIT if may_rescan and not self._v2_rescanned else engine_v2ray.CONNECT_LIMIT
+        if self._run_v2ray(core, store, s, first):
+            return True
+        if not may_rescan or self._v2_rescanned or self._stop.is_set():
+            return False
+        self._stop_v2()
+        self._rescan_v2ray(core, store)
+        return self._run_v2ray(core, store, s, engine_v2ray.CONNECT_LIMIT)
+
+    def _rescan_v2ray(self, core, store):
+        self._v2_rescan_due, self._v2_rescanned = False, True
+        self._log("V2Ray: no ping, testing the proxies again")
+        try:
+            if not engine_v2ray.rescan(core, store, self._stop):
+                self._log("V2Ray: no proxy answered the test")
+        except (OSError, subprocess.SubprocessError) as e:
+            self._log(f"V2Ray: test failed: {e}")
+
+    def _run_v2ray(self, core, store, s, limit: float) -> bool:
+        if self._stop.is_set():
+            return False
+        self._v2 = core
+        try:
+            started = core.start(s.socks_port, store.load())
+        except (OSError, subprocess.SubprocessError) as e:
+            self._log(f"Could not start the V2Ray core: {e}")
+            return False
+        if not started:
+            raise Fatal("v2_err_empty")
+        t0 = time.time()
+        while not self._stop.is_set() and time.time() - t0 < limit:
+            if not core.alive:
+                return False
+            if engine_v2ray.probe(s.socks_port, 8) is not None:
+                core.connected()
+                self._v2_rescanned = False
+                return True
+            self._sleep(1.0)
+        if not self._stop.is_set():
+            core.skip_started()
+        return False
+
+    def _stop_v2(self):
+        c, self._v2 = self._v2, None
         if c is not None:
             c.stop()
 
@@ -3130,6 +3253,7 @@ class Controller(QObject):
             self._stop_fx()
             self._stop_or()
             self._stop_lantern()
+            self._stop_v2()
             kill_leftovers(lambda m: None, HELPER_PROCS)
             ports = {s.socks_port, exit_port(s)} | inner_ports(s)
             for _ in range(20):
@@ -3304,7 +3428,17 @@ class Controller(QObject):
         except Exception:
             pass
 
+    def _refresh_subscriptions(self, port):
+        """V2Ray subscriptions older than a day are updated through the new connection (V2Subs.refreshStale)."""
+        store = v2_store()
+        store.log = self._log
+        try:
+            store.refresh_stale((LOCAL["host"], port))
+        except OSError as e:
+            self._log(f"V2Ray: the proxy list could not be read or saved: {e}")
+
     def _after_connect(self, port):
+        threading.Thread(target=self._refresh_subscriptions, args=(port,), daemon=True).start()
         identity_backup(self._log)
         self._fetch_exit(port)
         self._speed_test(port)
@@ -3410,7 +3544,9 @@ class Controller(QObject):
         r = route_of(s)
         fx_used = r.uses_firefox == 1
         # Aether runs: on its own routes, and under fxcore (aether_firefox, or firefox after the fallback).
-        aether_used = ((not fx_used) or r.name == "aether_firefox" or self._fx_chained) and r.name not in ("openrung", "lantern")
+        aether_used = ((not fx_used) or r.name == "aether_firefox" or self._fx_chained) and r.name not in ("openrung", "lantern", "v2ray")
+        if uses_v2ray(s) and (self._v2 is None or not self._v2.alive):
+            return "r_core"
         if uses_lantern(s) and (self._lantern is None or not self._lantern.alive):
             return "r_core"
         if uses_openrung(s) and (self._or is None or not self._or.alive):
@@ -3451,6 +3587,9 @@ class Controller(QObject):
             if self._net_changed.is_set():
                 self._net_changed.clear()
                 return "network"
+            if self._v2_changed.is_set():
+                self._v2_changed.clear()
+                return "v2_changed"
             dead = self._core_dead(s)
             if dead:
                 self._log("Core is not running anymore" if dead == "r_core" else "The VPN adapter is not running anymore")
@@ -3481,7 +3620,7 @@ class Controller(QObject):
             # wait, but react to stop / rescan / network change within half a second
             end = time.time() + every
             while time.time() < end and not self._stop.is_set() and not self._rescan.is_set() \
-                    and not self._net_changed.is_set():
+                    and not self._net_changed.is_set() and not self._v2_changed.is_set():
                 time.sleep(0.5)
                 if self._core_dead(s):
                     break
@@ -3492,6 +3631,8 @@ class Controller(QObject):
             # TUN first (removes the routes), then the core, then the system proxy.
             had = bool(self._hv) or self._hv_tor is not None
             self._stop_helper()
+            had = had or self._v2 is not None
+            self._stop_v2()
             for attr in ("_singbox", "_lantern", "_or", "_aether"):
                 if attr == "_or":   # before Aether, which carries it; it needs its own stop (see engine_openrung)
                     had = had or self._or is not None

@@ -18,6 +18,7 @@ import fx_usage
 import core
 import ui_lantern
 import ui_openrung
+import ui_v2ray
 import ui_warp
 from core import S, TELEGRAM, VERSION, Controller
 from ui_kit import (L, Btn, Card, Chips, ClickCard, ConnectButton, Dot, Icon, IconButton, LogoMark, SectionTitle,
@@ -270,7 +271,7 @@ class ExitCountrySheet(Sheet):
 def helper_fields(add, win, put, enabled=True):
     """Handshake helper (--handshake-via): which one, and where it is (Android HelperFields). put(**settings)."""
     chips = Chips([("off", L("helper_off")), ("psiphon", "Psiphon"), ("openrung", "OpenRung"), ("lantern", "Lantern"),
-                   ("tor", "Tor"), ("firefox", "Firefox")], S.hv_mode, lambda x: put(hv_mode=x), enabled)
+                   ("tor", "Tor"), ("firefox", "Firefox"), ("v2ray", "V2Ray")], S.hv_mode, lambda x: put(hv_mode=x), enabled)
     add(field(L("helper_title"), chips))
     mode = S.hv_mode
     if mode == "off":
@@ -294,6 +295,8 @@ def helper_fields(add, win, put, enabled=True):
         if S.tor_bridges == "custom":
             add(BridgeEditor(enabled))
         add(label(L("helper_tor_hint"), "hint", True))
+    elif mode == "v2ray":
+        ui_v2ray.proxy_row(add, win, put)
     elif mode == "firefox":
         _helper_firefox(add, win, put, enabled)
 
@@ -962,6 +965,9 @@ class HomePage(QWidget):
             ui_lantern.location_fields(add, self.win, self.put, self.idle)   # one route only
             ui_lantern.routing_fields(add, self.put, self.idle)
             add(label(L("lantern_hint"), "hint", True))
+        elif r.family == "v2ray":
+            ui_v2ray.proxy_row(add, self.win, self.put)   # one route only
+            add(label(L("v2_hint"), "hint", True))
         elif r.family == "openrung":
             ui_openrung.location_fields(add, self.win, self.put, self.idle)   # one route only
             add(label(L("or_hint"), "hint", True))
