@@ -3,6 +3,7 @@
 Layout:  b"8VPNBK1" | salt (16) | iv (12) | AES-256-GCM(zip) + 16-byte tag
 Key   :  PBKDF2-HMAC-SHA256(password as UTF-8, salt, 200_000 rounds, 32 bytes)
 AAD   :  the magic bytes.   No Qt imports here (usable from tests/CLI).
+The full app backup (app_backup.py) uses the same layout with its own magic (Android `AppBackupCrypto`).
 """
 import os
 
@@ -19,8 +20,8 @@ ROUNDS = 200_000
 MIN_PASSWORD = 6          # same rule as Android (fx_backup_pass_rule)
 
 
-def is_encrypted(b: bytes) -> bool:
-    return len(b) > len(MAGIC) + SALT_LEN + IV_LEN + TAG_LEN and b[:len(MAGIC)] == MAGIC
+def is_encrypted(b: bytes, magic: bytes = MAGIC) -> bool:
+    return len(b) > len(magic) + SALT_LEN + IV_LEN + TAG_LEN and b[:len(magic)] == magic
 
 
 def is_zip(b: bytes) -> bool:
@@ -33,18 +34,18 @@ def _key(password: str, salt: bytes) -> bytes:
     return kdf.derive(password.encode("utf-8"))
 
 
-def encrypt(plain: bytes, password: str) -> bytes:
+def encrypt(plain: bytes, password: str, magic: bytes = MAGIC) -> bytes:
     salt, iv = os.urandom(SALT_LEN), os.urandom(IV_LEN)
-    return MAGIC + salt + iv + AESGCM(_key(password, salt)).encrypt(iv, plain, MAGIC)
+    return magic + salt + iv + AESGCM(_key(password, salt)).encrypt(iv, plain, magic)
 
 
-def decrypt(blob: bytes, password: str):
-    """The zip inside, or None when the password is wrong or the file is damaged."""
+def decrypt(blob: bytes, password: str, magic: bytes = MAGIC):
+    """The bytes inside, or None when the password is wrong or the file is damaged."""
     try:
-        if not is_encrypted(blob):
+        if not is_encrypted(blob, magic):
             return None
-        o = len(MAGIC)
+        o = len(magic)
         salt, iv, body = blob[o:o + SALT_LEN], blob[o + SALT_LEN:o + SALT_LEN + IV_LEN], blob[o + SALT_LEN + IV_LEN:]
-        return AESGCM(_key(password, salt)).decrypt(iv, body, MAGIC)
+        return AESGCM(_key(password, salt)).decrypt(iv, body, magic)
     except (InvalidTag, ValueError):
         return None

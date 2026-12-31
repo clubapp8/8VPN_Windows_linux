@@ -8,6 +8,7 @@ Because it always talks to the exit port, other devices get Psiphon's or Tor's o
 Aether, Aether -> Psiphon, Aether -> Tor, Psiphon only, Tor only and the reverse modes.
 (Port of ShareGateway.kt from the Android app.)
 """
+import os
 import socket
 import threading
 
@@ -66,6 +67,8 @@ class ShareGateway:
             self.stop()
             ss = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             try:
+                if os.name != "nt":   # on Windows this option would let two programs take the same port
+                    ss.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 ss.bind((listen_host, listen_port))
                 ss.listen(128)
             except OSError as e:
@@ -92,6 +95,10 @@ class ShareGateway:
             with self._socks_lock:
                 allsocks = list(self._socks)
             for s in allsocks:
+                try:
+                    s.shutdown(socket.SHUT_RDWR)   # close() alone leaves a blocked recv() and its connection alive
+                except OSError:
+                    pass
                 self._close(s)
 
     # ------------------------------------------------------------ plumbing

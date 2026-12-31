@@ -328,6 +328,9 @@ class ProxySheet(Sheet):
         self.subs_btn = tonal(L("v2_subs"), "refresh", self.open_subs)
         self.menu_btn = tonal(L("v2_menu"), "settings", lambda: self.menu_at(self.page_menu(), self.menu_btn))
         row(self.subs_btn, self.menu_btn)
+        self.backup_btn = tonal(L("app_backup_short_save"), "copy", self.save_backup)
+        self.restore_btn = tonal(L("app_backup_short_restore"), "refresh", self.restore_backup)
+        row(self.backup_btn, self.restore_btn)
 
         self.auto_box = QVBoxLayout()
         self.v.addLayout(self.auto_box)
@@ -388,7 +391,7 @@ class ProxySheet(Sheet):
     def list_height() -> int:
         screen = QApplication.primaryScreen()
         h = screen.availableGeometry().height() if screen else 800
-        return max(130, min(300, h - 560))    # the whole page stays on a small screen
+        return max(130, min(300, h - 610))    # the whole page stays on a small screen
 
     def detach(self, *_):
         for signal, slot in ((self.hub.progress, self.reload), (self.hub.loaded, self.on_loaded)):
@@ -575,6 +578,13 @@ class ProxySheet(Sheet):
             new = engine_v2ray.rename_link(new, name)
         if self._apply(lambda: self.store.edit_link(link, new)) is False:
             self.say(L("v2_nothing"))
+
+    # ---- the app's backup (also in Settings -> Backup)
+    def save_backup(self):
+        self.parentWidget().backup.save(self)
+
+    def restore_backup(self):
+        self.parentWidget().backup.restore(self, on_done=self.reload)
 
     # ---- subscriptions of one tab / the subscription page
     def open_subs(self):

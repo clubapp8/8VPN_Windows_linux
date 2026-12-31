@@ -324,6 +324,7 @@ class IconButton(QPushButton):
         super().__init__(parent)
         self.kind, self.stroke, self.tint = kind, stroke, tint
         self.flat = kind in ("minus", "close")
+        self.active = False      # filled with the primary colour while its switch is on
         self.setFixedSize(size, size)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -344,6 +345,11 @@ class IconButton(QPushButton):
             p.setBrush(QColor(c["hi"] if hover else c["card"]))
             p.drawEllipse(circle)
             col = QColor(c[self.tint] if self.tint else c["text"])
+            if self.active:
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QColor(c["primary"]))
+                p.drawEllipse(circle)
+                col = QColor(c["card"])
         if not self.isEnabled():
             col = QColor(c["sub"])
         px = 20 if self.width() >= 36 else 14

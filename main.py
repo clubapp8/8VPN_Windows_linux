@@ -12,10 +12,12 @@ from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QPainte
 from PyQt6.QtWidgets import (QListWidget, QListWidgetItem, QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
                              QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QTextEdit, QVBoxLayout, QWidget)
 
+from app_backup_ui import BackupFlow
 from fx_signin_ui import FxBridge
 from fx_summary_ui import FxPoller, FxSummaryChip, tray_tooltip
 import fx_usage
 import core
+import settings_reset
 import ui_lantern
 import ui_openrung
 import ui_v2ray
@@ -612,6 +614,12 @@ def home_tab_rows():
     return [row for row in rows if row]
 
 
+# core family -> its section of Settings, for "All ... settings" under the options
+# (WARP has the button in its own panel, V2Ray has no section)
+HOME_SECTIONS = {"aether": "core", "psiphon": "psiphon", "tor": "tor", "firefox": "firefox",
+                 "openrung": "openrung", "lantern": "lantern"}
+
+
 class HomeTabs(QWidget):
     def __init__(self, on_pick):
         super().__init__()
@@ -653,6 +661,10 @@ class HomePage(QWidget):
         top.addSpacing(2)
         top.addWidget(title)
         top.addStretch()
+        # "One address for everything" on / off; applied to a running connection without dropping it
+        self.b_share = IconButton("share", 42, 2.0)
+        self.b_share.clicked.connect(lambda *_: self.toggle_share())
+        top.addWidget(self.b_share)
         self.b_logs = IconButton("logs", 42, 2.0)
         self.b_logs.clicked.connect(win.open_logs)
         self.b_set = IconButton("settings", 42, 2.0)
@@ -660,6 +672,13 @@ class HomePage(QWidget):
         top.addWidget(self.b_logs)
         top.addWidget(self.b_set)
         root.addLayout(top)
+
+        self.share_note = label("", "hint", True)   # short answer to the share button, hides by itself
+        self.share_note.hide()
+        self._share_timer = QTimer(self)
+        self._share_timer.setSingleShot(True)
+        self._share_timer.timeout.connect(self.share_note.hide)
+        root.addWidget(self.share_note)
 
         inner = QWidget()
         inner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)   # content never widens the page
@@ -801,11 +820,20 @@ class HomePage(QWidget):
         self.update_stats()
         self.update_status_line()
 
+    def toggle_share(self):
+        on = not S.share_all
+        error = self.win.set_share(on)
+        key = error or ("share_toast_off" if not on else "share_toast_on_idle" if self.idle else "share_toast_on")
+        self.share_note.setText(L(key))
+        self.share_note.show()
+        self._share_timer.start(6000 if error else 3000)
+
     # ---- full render
     def refresh(self):
         self._built_idle = self.idle
         self.b_logs.setToolTip(L("logs"))
         self.b_set.setToolTip(L("settings"))
+        self.b_share.setToolTip(L("share_all"))
         self.b_test.setText(L("ping_testing") if self._testing else L("ping_test"))
         self.b_rescan.setText(L("rescan"))
         for key, (lab, _) in self.st.items():
@@ -827,6 +855,8 @@ class HomePage(QWidget):
     def update_all(self):
         self.lantern_bar.refresh()
         self.update_fx_chip()
+        self.b_share.active = bool(S.share_all)
+        self.b_share.update()
         ph, idle = self.ctl.phase, self.idle
         live = ph == "connected"
         c = pal()
@@ -986,6 +1016,11 @@ class HomePage(QWidget):
             add(field(L("fx_location"), FxCountryRow(self.pick_fx_country, self.idle)))
             if S.fx_mode != "pick":
                 add(label(L("fx_mode_%s_hint" % S.fx_mode), "hint", True))
+        section = HOME_SECTIONS.get(r.family)
+        if section:
+            b = Btn(L("core_all_settings", name=L("core_" + r.family)), "tonal", icon="settings")
+            b.clicked.connect(lambda *_, x=section: self.open_section_settings(x))
+            add(b)
 
     def build_sni(self):
         """One switch under the options button: on = the MASQUE handshake uses your SNI names (default
@@ -1015,8 +1050,11 @@ class HomePage(QWidget):
         self.put(sni_mode="custom" if v else "auto", sni_list=lst)
 
     def open_warp_settings(self):
+        self.open_section_settings("warp")
+
+    def open_section_settings(self, section):
         self.win.open_settings()
-        self.win.settings.open_section("warp")
+        self.win.settings.open_section(section)
 
     def pick_fx_mode(self, mode):
         """Auto / Fast / Choose chip. "Choose" without a location yet opens the list first: the
@@ -1119,6 +1157,7 @@ SECTIONS = (   # key, title (i18n key), icon
     ("routing", "sec_routing", "globe"),
     ("psiphon", "sec_psiphon", "send"),
     ("tor", "sec_tor", "lock"),
+    ("backup", "sec_backup", "copy"),
     ("advanced", "sec_advanced", "code"),
     ("lan", "sec_lan", "share"),
     ("firefox", "sec_firefox", "globe"),
@@ -1149,6 +1188,7 @@ class SettingsPage(QWidget):
 
     def close_section(self):
         self.section = None
+        self._note = ""      # "Settings reset" belongs to the section, not to the list
         self.build(reset=True)
 
     def reset(self):
@@ -1168,6 +1208,34 @@ class SettingsPage(QWidget):
         elif rebuild:
             self.build()
             self.win.home.refresh()
+
+    def reset_button(self, section, enabled=True):
+        """The section's own reset button; it asks first, because typed values are lost."""
+        title, _keys, note = settings_reset.SECTIONS[section]
+        b = Btn(L(title), "tonal", icon="settings")
+        b.setEnabled(enabled)
+        b.clicked.connect(lambda *_: self.ask_reset(section))
+        return b
+
+    def ask_reset(self, section):
+        title, _keys, note = settings_reset.SECTIONS[section]
+        text = L("reset_section_warn") + ("\n\n" + L(note) if note else "")
+        ConfirmSheet(self.win, L(title), text, L("confirm"), lambda: self.reset_section(section)).exec()
+
+    def reset_section(self, section):
+        # the sheet may have been open while a connection started
+        if section in settings_reset.IDLE_ONLY and self.ctl.phase != "idle":
+            return
+        S.set(**settings_reset.values(section, core.DEFAULTS))
+        self._note = L("reset_done")
+        self.build()
+        self.win.home.refresh()
+
+    def put_share(self, on):
+        error = self.win.set_share(bool(on))
+        self._note = L(error) if error else ""
+        # after this signal returns: the switch that sent it is replaced by the rebuild
+        QTimer.singleShot(0, self.build)
 
     def fx_service(self):
         """Lazily created bridge + accounts service for the Firefox account sheet."""
@@ -1431,6 +1499,13 @@ class SettingsPage(QWidget):
                 self.win.home.refresh()
             ui_lantern.settings_panel(g.addWidget, self.win, put_lantern)
 
+        elif sec == "backup":
+            g = new_card()
+            g.addWidget(label(L("sec_backup_note"), "hint", True))
+            action(g, "copy", L("app_backup_save"), lambda *_: self.win.backup.save())
+            action(g, "refresh", L("app_backup_restore"), lambda *_: self.win.backup.restore())
+            g.addWidget(label(L("app_backup_desktop_note"), "hint", True))
+
         elif sec == "routing":
             g = new_card()
             text(g, L("route_block"), "route_block", L("route_hint"))
@@ -1471,7 +1546,9 @@ class SettingsPage(QWidget):
                 box.update_rows(S, self.ctl.phase == "connected")
 
             # One address + port for SOCKS5 and HTTP that always carries the final output of the current mode
-            lay_sw(L("share_all"), "share_all")
+            g.addWidget(SwitchRow(L("share_all"), bool(S.share_all), self.put_share))
+            if self._note:
+                g.addWidget(label(self._note, "err", True))
             if S.share_all:
                 sp_all = number(g, L("share_all_port"), "share_all_port", 1024, 65535)
                 sp_all.valueChanged.connect(refresh_addr)
@@ -1501,6 +1578,11 @@ class SettingsPage(QWidget):
                 g.addWidget(label(L("lan_warn"), "err", True))
                 g.addWidget(label(L("lan_howto"), "hint", True))
             g.addWidget(label(L("ports_note"), "hint", True))
+
+        if sec in settings_reset.SECTIONS:
+            v.addWidget(self.reset_button(sec, not (running and sec in settings_reset.IDLE_ONLY)))
+            if self._note:
+                v.addWidget(label(self._note, "hint", True))
 
         v.addStretch()
         QTimer.singleShot(0, lambda: self.scroll.verticalScrollBar().setValue(keep))
@@ -1767,6 +1849,7 @@ class MainWindow(QWidget):
         outer.addWidget(self.stack)
         self.fx_bridge = FxBridge(self)       # one account service shared by Home, Settings and the tray
         self.fx_svc = self.fx_bridge.service()
+        self.backup = BackupFlow(self)
         self.warp_reg = ui_warp.Registrar(self.on_warp_device, ctl._log)
         self.home, self.settings, self.logs, self.about = HomePage(self), SettingsPage(self), LogsPage(self), AboutPage(self)
         for pg in (self.home, self.settings, self.logs, self.about):
@@ -1923,6 +2006,16 @@ class MainWindow(QWidget):
         elif self.ctl.phase != "stopping":
             self._restart = False   # a manual disconnect cancels a pending "Reconnect now"
             self.ctl.stop()
+
+    def set_share(self, on: bool):
+        """Returns None, or the i18n key of why the shared port did not open (the switch goes back off)."""
+        S.set(share_all=bool(on))
+        error = self.ctl.apply_share()
+        if error:
+            S.set(share_all=False)
+        self.home.update_all()
+        self.mark_dirty("settings")
+        return error
 
     def reconnect(self, _checked=False, auto=False):
         """Apply changed settings right away: stop the running connection, then connect again."""

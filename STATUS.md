@@ -12,13 +12,11 @@
 - [x] 10 (کد و workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
 - [x] 11 (کد و تست منطق روی لینوکس با جایگزین Qt و orcore ساختگی؛ رابط واقعی Qt، هسته‌ی واقعی و ویندوز **تست‌نشده**)
 - [x] 12 (کد و تست پایتون و رندر offscreen روی لینوکس با orcore ساختگی؛ با هسته و broker واقعی و ویندوز **تست‌نشده**)
-- [x] 13 (workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
-- [x] 14 (کد و تست پایتون روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
-- [x] 15a (لوکیشن، نوار حجم، تنظیمات مسیریابی؛ کد و تست پایتون و رندر offscreen روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
-- [x] 15b1 (حساب Lantern: ورود/خروج، محدودیت دستگاه، ریست حساب ناشناس؛ کد و تست با PyQt6 offscreen روی لینوکس و lancore ساختگی؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
-- [x] 15b2 (هشدار تمام شدن حجم، دکمه‌های مسیر دیگر، جابه‌جایی خودکار و برگشت؛ کد و تست با PyQt6 offscreen و کنترلر ساختگی روی لینوکس؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
-- [x] 16 (پروفایل lantern_hs: حساب، سرور، تنظیمات و حجم جدا، تب «کمک هندشیک» در تنظیمات؛ کد و تست با PyQt6 offscreen روی لینوکس؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
-- [ ] 17  ← **بخش بعدی**
+- [ ] 13  ← **بخش بعدی** ⚙
+- [ ] 14
+- [ ] 15
+- [ ] 16
+- [ ] 17
 - [ ] 18
 - [ ] 19
 - [ ] 20
@@ -88,35 +86,3 @@
 - برای بخش 22: دکمه‌ی بازنشانی OpenRung ساخته شده (لوکیشن و recents می‌مانند).
 - برای بخش 24: کلیدهای or_* و openrung/recents.json در بکاپ بیایند.
 - تست جدید: tools/test_openrung_ui.py (در مرحله‌ی UI tests هر دو workflow).
-- بخش 12 در ریپو است (کامیت «12»). بیلد 9 تا 12 هنوز تأیید نشده.
-- بخش 13: desktop/lancore کپی android-ref/lancore است (همان نسخه‌ی radiance). تنها تغییر: patch-radiance.sh مسیر ویندوز (\\) را تبدیل می‌کند. پچ AutoDetectInterface اعمال می‌شود (orcore هم این مقدار را حذف می‌کند)؛ در حالت VPN حلقه نزدن بررسی شود.
-- بخش 13: job ‏lancore در هر دو workflow (CGO با gcc/g++، MinGW روی ویندوز، استاتیک)، خروجی core/lancore(.exe). job ‏continue-on-error است: اگر خطا دهد برنامه بدون Lantern ساخته و منتشر می‌شود؛ رنگ سبز کل run یعنی lancore ساخته شده نیست، خود job را ببین.
-- بخش 13: بیلد در محیط Claude ممکن نبود (ماژول‌های Go بسته بود).
-- برای بخش 14: lancore را به CORE_PROCS و HELPER_PROCS در core.py و به taskkill در installer.iss اضافه کن. توقف با SIGTERM؛ روی ویندوز فقط kill (اثرش روی data-dir بررسی شود). lancore/README.md دستورها و خروجی JSON را دارد.
-- بخش 14: به درخواست کاربر قبل از تأیید بیلد بخش 13 انجام شد.
-- بخش 14: engine_lantern.py؛ route ‏lantern در core.py؛ تب Lantern دیده می‌شود. سرور خودکار است؛ سرور ذخیره‌شده‌ی خراب یک بار با خودکار جایگزین می‌شود.
-- بخش 14: تنظیم‌های lantern_server / lantern_smart / lantern_ad_block / lantern_skip_direct در core.py هستند ولی رابط ندارند (بخش 15).
-- بخش 14: timezone فقط روی لینوکس فرستاده می‌شود (ویندوز نام IANA ندارد).
-- بخش 14: توقف روی ویندوز با kill است (SIGTERM نیست)؛ اثرش روی data-dir تست شود.
-- بخش 14: مثل openrung، در حالت VPN هسته بعد از TUN ری‌استارت نمی‌شود. چون پچ lancore مقدار auto_detect_interface را خاموش می‌کند، حلقه نزدن، DNS سیستم و اتصال‌های قبل از TUN روی ویندوز و لینوکس باید تست شود.
-- برای بخش 15: LanternCore در engine_lantern.py لوکیشن‌ها، سرور فعلی و datacap را در حافظه نگه می‌دارد (ذخیره روی دیسک ندارد)؛ send("select", tag=…) و send("locations") آماده است. «lancore locations/quota/account» نباید همزمان با connect روی همان data-dir اجرا شود. Clear cache پوشه‌ی lantern را پاک نمی‌کند (حساب آنجاست).
-- تست جدید: tools/test_lantern.py
-- بخش 15 به 15a و 15b تقسیم شد.
-- 15a: ui_lantern.py؛ فهرست سرور و حجم در DATA_DIR/lantern/app_locations.json و app_quota.json. «lancore locations» فقط وقتی idle است اجرا می‌شود و با شروع اتصال kill می‌شود. انتخاب سرور در حالت وصل با دستور select اعمال می‌شود.
-- 15a: تغییر مسیریابی و تبلیغات از اتصال بعدی اعمال می‌شود. دکمه‌ی لوکیشن زیر دکمه‌ی اتصال نیست (مثل OpenRung).
-- برای 15b: LanternAccount*.kt، LanternQuotaAlert.kt، LanternAutoSwitch.kt. دستورهای account/login/logout در lancore/README.md؛ همزمان با connect روی همان data-dir اجرا نشوند (engine_lantern.stop_query / _query_lock). بعد از ورود و خروج app_locations.json و app_quota.json پاک شوند.
-- برای بخش 16: پروفایل هندشیک یعنی پوشه و تنظیم جدا؛ توابع engine_lantern همین حالا data_dir می‌گیرند.
-- تست جدید: tools/test_lantern_ui.py
-- رفع خطای «orcore does not start» (بخش 10): orcore بدون آرگومان با کد 1 خارج می‌شود و pipefail کل خط تست را رد می‌کرد. در هر دو workflow و در «Smoke start» لینوکس اصلاح شد. تست Go، check کانفیگ sing-box و بیلد orcore قبل از این مرحله گذشته بودند؛ اجرای کامل workflow بعد از اصلاح هنوز **تست‌نشده**.
-- بخش 15b به 15b1 و 15b2 تقسیم شد.
-- 15b1: توابع حساب در engine_lantern.py، lantern_account / recreate_lantern در core.py، کارت حساب در تنظیمات ← Lantern. رمز فقط از stdin به lancore داده می‌شود و ذخیره نمی‌شود. ایمیل و نوع اشتراک در DATA_DIR/lantern/app_account.json. stop_query حالا تا آزاد شدن پوشه صبر می‌کند.
-- 15b1: برای 24: app_account.json حساب داخل پوشه‌ی lantern است؛ بررسی شود AppBackup.kt آن را می‌برد یا نه.
-- برای 15b2: LanternQuotaAlert.kt و LanternAutoSwitch.kt.
-- 15b2: lantern_switch.py (منطق، بدون Qt)، Switcher و QuotaSheet در ui_lantern.py، تنظیمات lantern_auto_* در core.py، سیگنال lantern_quota. وضعیت برگشت و هشدار در DATA_DIR/lantern_switch.json.
-- 15b2: چون پیام tray دکمه ندارد، دکمه‌ها در یک پنجره‌ی کوچک‌اند (اگر برنامه مخفی باشد، با باز کردن آن نشان داده می‌شود).
-- 15b2: در VPN mode هنگام جابه‌جایی TUN بسته و دوباره باز می‌شود؛ روی لینوکس و ویندوز واقعی تست شود (مثلاً درخواست دوباره‌ی دسترسی).
-- برای 22: دکمه‌ی بازنشانی Lantern تنظیم‌های جابه‌جایی را هم پاک می‌کند. برای 24: کلیدهای lantern_auto_* در بکاپ بیایند.
-- تست جدید: tools/test_lantern_switch.py (در مرحله‌ی UI tests هر دو workflow).
-- 16: core.lantern_dir(profile) و core.lantern_options(s, profile)؛ نام پروفایل هم نام پوشه و هم پیشوند تنظیم‌هاست (lantern / lantern_hs). پروفایل hs هنوز در اتصال استفاده نمی‌شود.
-- برای 17: کمک‌کننده‌ی Lantern با lantern_dir("lantern_hs")، پورت جدا و lantern_options(s, "lantern_hs") اجرا شود و on_quota آن به سیگنال lantern_quota وصل نشود (هشدار و جابه‌جایی فقط برای مسیر Lantern است). دکمه‌ی لوکیشن و UsageBar("lantern_hs") در پنل کمک هندشیک (HomeScreen.kt حدود خط 660).
-- برای 24: کلیدهای lantern_hs_* و حساب پوشه‌ی lantern_hs هم در بکاپ بررسی شوند.

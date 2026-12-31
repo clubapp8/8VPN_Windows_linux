@@ -2422,6 +2422,8 @@ class Controller(QObject):
         self._sb_started = False
         self._tun_busy = False           # the adapter is being recycled: not a crash
         self._gateway = ShareGateway(lambda m: self._log(m))   # one shared address + port (optional)
+        self._share_lock = threading.Lock()
+        self._share_ready = False    # a session is running, so the switch opens / closes the port at once
         self._cur = None                 # settings of the running session
         self._stalls = 0                 # TUN data stalls seen in this session
         self._psiphon_ready = False
@@ -2463,7 +2465,7 @@ class Controller(QObject):
             def _down():
                 if self._gen == gen:
                     self._teardown()
-                    self._gateway.stop()
+                    self._stop_gateway()
             threading.Thread(target=_down, daemon=True).start()
 
     def cfg(self):
@@ -2491,7 +2493,7 @@ class Controller(QObject):
         self._stop.set()
         t = self._thread
         self._teardown()
-        self._gateway.stop()
+        self._stop_gateway()
         if t and t.is_alive():
             t.join(1.0)   # the worker only has to notice the stop flag; the cores are already gone
 
@@ -2653,7 +2655,7 @@ class Controller(QObject):
             self.failed = not ever_up and not self._stop.is_set()
             self._set("stopping") if self._stop.is_set() else None
             self._teardown()
-            self._gateway.stop()
+            self._stop_gateway()
             self.ping.emit(-1)
             self.traffic.emit(0, 0)
             self.exit_info.emit("")
@@ -2662,19 +2664,49 @@ class Controller(QObject):
 
     def _start_gateway(self, s):
         """One address + port that shares the final output of the current mode (Aether / Psiphon / Tor)."""
-        self._gateway.stop()
-        if not s.share_all:
-            return
+        with self._share_lock:
+            # read the saved switch again: it may have been tapped while the session was starting
+            s.over(share_all=S.share_all, share_all_host=S.share_all_host, share_all_port=S.share_all_port)
+            self._gateway.stop()
+            self._share_ready = True
+            if s.share_all and not self._open_share(s, s.free_ports):
+                raise Fatal("share_all_failed")
+
+    def _open_share(self, s, may_free: bool) -> bool:
         port = s.share_all_port
-        if port_open(port) and s.free_ports:
+        if port_open(port) and may_free:
             free_port(port, self._log)
         if port_open(port):
             self._log(f"shared port {port} is in use")
-            raise Fatal("share_all_failed")
+            return False
         err = self._gateway.start(clean_host(s.share_all_host), port, LOCAL["host"], exit_port(s))
         if err:
             self._log(f"could not open the shared port: {err}")
-            raise Fatal("share_all_failed")
+        return not err
+
+    def _stop_gateway(self):
+        with self._share_lock:
+            self._share_ready = False
+            self._gateway.stop()
+
+    def apply_share(self):
+        """The share switch was used: opens or closes the shared port to match the saved setting. The connection
+        itself is left alone (Android: applyShare). Returns an i18n key if the port could not be opened.
+        Nothing to do without a session: the next one reads the setting."""
+        with self._share_lock:
+            s = self._cur
+            if s is None or not self._share_ready or self._stop.is_set():
+                return None
+            s.over(share_all=S.share_all, share_all_host=S.share_all_host, share_all_port=S.share_all_port)
+            self._gateway.stop()
+            if not s.share_all:
+                self._log("share gateway off")
+                return None
+            # a running session never closes another program to get the port
+            if self._open_share(s, False):
+                return None
+            s.over(share_all=False)
+            return "share_all_failed"
 
     def _bring_up(self, s, fresh: bool) -> bool:
         if not (IS_WIN or IS_LINUX):
