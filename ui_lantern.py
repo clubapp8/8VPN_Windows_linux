@@ -23,40 +23,47 @@ def _label(text, name="hint"):
     return lab
 
 
-def button_text(in_use=None):
+def _get(profile, key):
+    return getattr(S, f"{profile}_{key}")
+
+
+def button_text(in_use=None, profile="lantern"):
     """(country code, text) of the location button: what is really in use while connected, else the choice."""
     if in_use:
         auto, cc, city = bool(in_use.get("auto")), in_use.get("country_code", "").upper(), in_use.get("city", "")
     else:
-        auto = not S.lantern_server
-        cc, city = ("", "") if auto else (S.lantern_server_cc, S.lantern_server_city)
+        auto = not _get(profile, "server")
+        cc, city = ("", "") if auto else (_get(profile, "server_cc"), _get(profile, "server_city"))
     place = " · ".join(x for x in (country_name(cc) if cc else "", city) if x)
     if auto:
         return cc, " · ".join(x for x in (L("region_auto"), place) if x)
-    return cc, place or S.lantern_server
+    return cc, place or _get(profile, "server")
 
 
-def choose(put, ctl, item):
+def choose(put, ctl, item, profile="lantern"):
     """item None = automatic. Saves the choice and applies it to a running connection."""
     item = item or {"tag": "", "country_code": "", "city": ""}
-    put(lantern_server=item["tag"], lantern_server_cc=item["country_code"], lantern_server_city=item["city"])
-    ctl.select_lantern(item["tag"])
+    put(**{f"{profile}_server": item["tag"], f"{profile}_server_cc": item["country_code"],
+           f"{profile}_server_city": item["city"]})
+    ctl.select_lantern(item["tag"], profile)
 
 
-def location_fields(add, win, put, enabled=True):
+def location_fields(add, win, put, enabled=True, profile="lantern"):
     add(_label(L("lantern_location"), "sub"))
-    cc, text = button_text(win.ctl.lantern_server_in_use())
-    row = Row(text, cc, lambda: LocationSheet(win, win.ctl, lambda item: choose(put, win.ctl, item)).exec(),
+    cc, text = button_text(win.ctl.lantern_server_in_use(profile), profile)
+    row = Row(text, cc, lambda: LocationSheet(win, win.ctl, lambda item: choose(put, win.ctl, item, profile),
+                                              profile).exec(),
               variant="row", chevron=True)
     row.setEnabled(enabled)
     add(row)
 
 
-def routing_fields(add, put, enabled=True):
+def routing_fields(add, put, enabled=True, profile="lantern"):
     add(_label(L("lantern_routing"), "sub"))
-    add(Chips([(False, L("lantern_routing_full")), (True, L("lantern_routing_smart"))], S.lantern_smart,
-              lambda x: put(lantern_smart=x), enabled))
-    add(_label(L("lantern_routing_smart_hint" if S.lantern_smart else "lantern_routing_full_hint")))
+    smart = _get(profile, "smart")
+    add(Chips([(False, L("lantern_routing_full")), (True, L("lantern_routing_smart"))], smart,
+              lambda x: put(**{profile + "_smart": x}), enabled))
+    add(_label(L("lantern_routing_smart_hint" if smart else "lantern_routing_full_hint")))
 
 
 # ---- used-up data: alert, switching by itself and the way back (TunnelService.kt)
@@ -227,12 +234,12 @@ def auto_switch_fields(add, win, put):
 
 # ---- account (LanternAccountUi.kt)
 class Account(QObject):
-    """State of the account card. One per window, so a rebuild of Settings loses neither input nor result."""
+    """State of the account card. One per window and profile, so a rebuild of Settings loses neither input nor result."""
     finished = pyqtSignal(bool, str, list)
 
-    def __init__(self, win):
+    def __init__(self, win, profile):
         super().__init__(win)
-        self.win = win
+        self.win, self.profile = win, profile
         self.busy = self.failed = self.confirm_logout = self.confirm_recreate = False
         self.error, self.email, self.password = "", "", ""     # the password stays in memory only
         self.devices, self.remove = [], None
@@ -255,14 +262,14 @@ class Account(QObject):
         self.busy, self.failed, self.error = True, False, ""
         self.devices, self.remove = [], None
         self.confirm_logout = self.confirm_recreate = False
-        ctl = self.win.ctl
+        ctl, profile = self.win.ctl, self.profile
 
         def work():
             try:
                 if command == "recreate":
-                    result = ctl.recreate_lantern(), "", []
+                    result = ctl.recreate_lantern(profile), "", []
                 else:
-                    result = ctl.lantern_account(command, creds)
+                    result = ctl.lantern_account(command, creds, profile)
             except Exception as e:
                 result = False, str(e), []
             try:
@@ -274,16 +281,21 @@ class Account(QObject):
 
     def _done(self, answered, error, devices):
         self.busy, self.failed, self.error, self.devices = False, not answered, error, devices
-        if engine_lantern.saved_account(core.lantern_dir())["email"]:
+        if engine_lantern.saved_account(core.lantern_dir(self.profile))["email"]:
             self.password = ""
+        # the allowance may be another account's now: its "used up" alert may come again
+        if self.profile == "lantern" and engine_lantern.saved_quota(core.lantern_dir()) is None:
+            lantern_switch.clear_alert(switch_file())
         self.win.home.refresh()
         self.redraw()
 
 
-def account_of(win) -> Account:
-    if getattr(win, "_lantern_account", None) is None:
-        win._lantern_account = Account(win)
-    return win._lantern_account
+def account_of(win, profile="lantern") -> Account:
+    if getattr(win, "_lantern_accounts", None) is None:
+        win._lantern_accounts = {}
+    if profile not in win._lantern_accounts:
+        win._lantern_accounts[profile] = Account(win, profile)
+    return win._lantern_accounts[profile]
 
 
 def _button(add, text, on_click, enabled):
@@ -304,9 +316,9 @@ def _field(add, hint, value, on_text, enabled, secret=False):
     add(e)
 
 
-def account_fields(add, win):
-    st = account_of(win)
-    user = engine_lantern.saved_account(core.lantern_dir())
+def account_fields(add, win, profile="lantern"):
+    st = account_of(win, profile)
+    user = engine_lantern.saved_account(core.lantern_dir(profile))
     available = os.path.exists(core.LANCORE_EXE)
     idle = win.ctl.phase == "idle"
     enabled = idle and available and not st.busy
@@ -367,23 +379,43 @@ def account_fields(add, win):
 
 
 def settings_panel(add, win, put):
-    """Settings -> Lantern. Changes of routing and ad blocking apply from the next connection."""
-    location_fields(add, win, put)
-    routing_fields(add, put)
-    if S.lantern_smart:   # only smart routing has direct rules
-        add(SwitchRow(L("lantern_skip_direct"), S.lantern_skip_direct, lambda v: put(lantern_skip_direct=bool(v))))
-        add(_label(L("lantern_skip_direct_hint")))
-    add(SwitchRow(L("lantern_ad_block"), S.lantern_ad_block, lambda v: put(lantern_ad_block=bool(v))))
-    add(_label(L("lantern_ad_block_hint")))
-    auto_switch_fields(add, win, put)
-    account_fields(add, win)
-    b = Btn(L("lantern_reset"), "tonal", icon="settings")
-    # the chosen server and the data allowance stay (LanternCore.resetSettings)
+    """Settings -> Lantern, one tab per profile. Changes of routing and ad blocking apply from the next
+    connection."""
+    profile = getattr(win, "_lantern_tab", "lantern")
 
+    def tab(p):
+        win._lantern_tab = p
+        win.settings.build()
+    add(Chips([("lantern", "Lantern"), ("lantern_hs", L("lantern_tab_handshake"))], profile, tab))
+    helper = profile == "lantern_hs"
+    if helper:
+        add(_label(L("lantern_hs_hint")))
+    account_fields(add, win, profile)
+    bar = UsageBar(profile)
+    bar.always = True      # show the allowance whatever route is picked
+    add(bar)
+    bar.refresh()
+    location_fields(add, win, put, True, profile)
+    routing_fields(add, put, True, profile)
+    if _get(profile, "smart"):   # only smart routing has direct rules
+        add(SwitchRow(L("lantern_skip_direct"), _get(profile, "skip_direct"),
+                      lambda v: put(**{profile + "_skip_direct": bool(v)})))
+        add(_label(L("lantern_skip_direct_hint")))
+    add(SwitchRow(L("lantern_ad_block"), _get(profile, "ad_block"),
+                  lambda v: put(**{profile + "_ad_block": bool(v)})))
+    add(_label(L("lantern_ad_block_hint")))
+    if not helper:      # switching routes by itself is only for the Lantern route
+        auto_switch_fields(add, win, put)
+    b = Btn(L("lantern_reset"), "tonal", icon="settings")
+
+    # the account, the chosen server and the data allowance stay (LanternCore.resetSettings)
     def reset():
-        lantern_switch.forget_return(switch_file())
-        put(lantern_smart=False, lantern_ad_block=False, lantern_skip_direct=False, lantern_auto_switch=False,
-            lantern_auto_order="", lantern_auto_skip="", lantern_auto_return=False)
+        values = {f"{profile}_{k}": False for k in ("smart", "ad_block", "skip_direct")}
+        if not helper:
+            lantern_switch.forget_return(switch_file())
+            values.update(lantern_auto_switch=False, lantern_auto_order="", lantern_auto_skip="",
+                          lantern_auto_return=False)
+        put(**values)
     b.clicked.connect(lambda *_: reset())
     add(b)
 
@@ -395,10 +427,10 @@ class _Loader(QObject):
 class LocationSheet(Sheet):
     """Automatic, then the servers grouped by country."""
 
-    def __init__(self, parent, ctl, on_pick):
+    def __init__(self, parent, ctl, on_pick, profile="lantern"):
         super().__init__(parent, L("lantern_location"), 400)
-        self.ctl, self._pick = ctl, on_pick
-        self.data_dir = core.lantern_dir()
+        self.ctl, self._pick, self.profile = ctl, on_pick, profile
+        self.data_dir = core.lantern_dir(profile)
         self.servers = engine_lantern.cached_locations(self.data_dir)
         self.busy = False
         self.search = QLineEdit()
@@ -439,11 +471,11 @@ class LocationSheet(Sheet):
         self.refresh_btn.setEnabled(False)
         self.refresh_btn.setText(L("or_refreshing"))
         self.status.hide()
-        loader, ctl = self.loader, self.ctl
+        loader, ctl, profile = self.loader, self.ctl, self.profile
 
         def work():
             try:
-                ok = bool(ctl.refresh_lantern())
+                ok = bool(ctl.refresh_lantern(profile))
             except Exception:
                 ok = False
             try:
@@ -478,7 +510,7 @@ class LocationSheet(Sheet):
                 it.widget().deleteLater()
         self.rows = []
         q = self.search.text().strip().lower()
-        self._add(Row(L("region_auto"), "", lambda: self.pick(None), not S.lantern_server))
+        self._add(Row(L("region_auto"), "", lambda: self.pick(None), not _get(self.profile, "server")))
         groups = {}
         for s in self.servers:
             groups.setdefault(s["country_code"], []).append(s)
@@ -492,7 +524,7 @@ class LocationSheet(Sheet):
             self._add(_label(names[cc], "sub"))
             for s in items:
                 self._add(Row(s["city"] or names[cc], cc, lambda i=s: self.pick(i),
-                              s["tag"] == S.lantern_server, s["protocol"]))
+                              s["tag"] == _get(self.profile, "server"), s["protocol"]))
         self.bl.addStretch()
 
 
@@ -504,8 +536,10 @@ class UsageBar(QWidget):
     """The data allowance as one bar: used on the left, total on the right in every language. Shows the last
     known value while disconnected; hidden on other routes and when Lantern sends no cap."""
 
-    def __init__(self):
+    def __init__(self, profile="lantern"):
         super().__init__()
+        self.profile = profile
+        self.always = False
         v = QVBoxLayout(self)
         v.setContentsMargins(20, 2, 20, 2)
         v.setSpacing(4)
@@ -535,7 +569,9 @@ class UsageBar(QWidget):
         self.timer.start(3000)
 
     def refresh(self):
-        q = engine_lantern.saved_quota(core.lantern_dir()) if core.uses_lantern(core.cfg()) else None
+        # the route's bar (Home) is hidden on other routes; the helper's is only placed where it belongs
+        wanted = self.profile != "lantern" or core.uses_lantern(core.cfg()) or self.always
+        q = engine_lantern.saved_quota(core.lantern_dir(self.profile)) if wanted else None
         if q is None:
             self.hide()
             return

@@ -64,7 +64,7 @@ S.set(language="en")
 calls = []
 
 
-def fake(command, creds=None):
+def fake(command, creds=None, profile="lantern"):
     calls.append((command, creds))
     if command == "login" and "remove_device" not in creds:
         return True, "", [{"id": "1", "name": "Old PC"}]
@@ -104,3 +104,39 @@ assert any(e.echoMode() == QLineEdit.EchoMode.Password for e in win.settings.fin
 S.set(language="fa")
 win.settings.build()
 print("account UI OK")
+
+# handshake helper: its own folder, account, server, settings and allowance
+assert core.lantern_dir("lantern_hs") != core.lantern_dir()
+hs = core.lantern_dir("lantern_hs")
+engine_lantern.store_locations(hs, [{"tag": "h", "country_code": "FR", "city": "Paris"}])
+engine_lantern.store_quota(hs, {"enabled": True, "bytes_left": 100 * 1048576, "bytes_allotted": 400 * 1048576})
+S.set(route="aether", language="en", lantern_server="b", lantern_smart=False, lantern_auto_switch=True)
+win._lantern_tab = "lantern_hs"
+win.settings.build()
+app.processEvents()
+bars = [w for w in win.settings.findChildren(ui_lantern.UsageBar) if w.profile == "lantern_hs"]
+assert bars and "300 MB" in bars[-1].used.text()
+assert not any(b.text() == L("lantern_auto_switch") for b in win.settings.findChildren(Btn))
+pick = ui_lantern.LocationSheet(win, win.ctl, lambda i: ui_lantern.choose(put, win.ctl, i, "lantern_hs"), "lantern_hs")
+next(w for w in pick.rows if getattr(w, "text_value", "").startswith("Paris")).click()
+assert S.lantern_hs_server == "h" and S.lantern_server == "b"
+S.set(lantern_hs_smart=True)
+assert core.lantern_options(S, "lantern_hs")["smart"] and not core.lantern_options(S)["smart"]
+win.ctl.lantern_account = lambda command, creds=None, profile="lantern": (
+    engine_lantern.store_account(core.lantern_dir(profile), command,
+                                 {"logged_in": True, "email": "h@x.y"}) or (True, "", []))
+core.LANCORE_EXE = __file__
+st = ui_lantern.account_of(win, "lantern_hs")
+assert st is not ui_lantern.account_of(win)
+st.email, st.password = "h@x.y", "pw"
+st.run("login")
+for _ in range(100):
+    app.processEvents()
+    if not st.busy:
+        break
+    time.sleep(0.02)
+assert engine_lantern.saved_account(hs)["email"] == "h@x.y"
+assert not engine_lantern.saved_account(data)["email"]
+S.set(language="fa")
+win.settings.build()
+print("handshake profile OK")

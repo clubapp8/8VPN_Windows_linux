@@ -121,6 +121,9 @@ DEFAULTS = {
     # Lantern: chosen server tag ("" = automatic), smart routing, ad blocking, and (smart only) skip-direct
     "lantern_server": "", "lantern_server_cc": "", "lantern_server_city": "", "lantern_smart": False, "lantern_ad_block": False, "lantern_skip_direct": False,
     # Lantern data used up: switch by itself (off), order / unchecked routes, and go back after the reset
+    # the same for the separate Lantern of the handshake helper (profile "lantern_hs")
+    "lantern_hs_server": "", "lantern_hs_server_cc": "", "lantern_hs_server_city": "", "lantern_hs_smart": False,
+    "lantern_hs_ad_block": False, "lantern_hs_skip_direct": False,
     "lantern_auto_switch": False, "lantern_auto_order": "", "lantern_auto_skip": "", "lantern_auto_return": False,
     "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
@@ -259,8 +262,18 @@ def mixed_port(s) -> bool:
     return uses_openrung(s) or uses_lantern(s)
 
 
-def lantern_dir() -> str:
-    return os.path.join(DATA_DIR, "lantern")
+# The two separate Lantern set-ups (LanternProfile.kt): the Lantern route and the handshake helper. Each has its
+# own account, device ID, server, settings and allowance. The name is the data folder and the settings prefix.
+LANTERN_PROFILES = ("lantern", "lantern_hs")
+
+
+def lantern_dir(profile: str = "lantern") -> str:
+    return os.path.join(DATA_DIR, profile)
+
+
+def lantern_options(s, profile: str = "lantern") -> dict:
+    """lancore's "connect" options of one profile (without the server)."""
+    return {k: getattr(s, f"{profile}_{k}") for k in ("smart", "ad_block", "skip_direct")}
 
 
 def openrung_dir() -> str:
@@ -419,7 +432,8 @@ class Settings:
         d["or_country"] = engine_openrung.clean_country(d["or_country"])
         d["or_relay"] = engine_openrung.clean_relay(d["or_relay"])
         d["or_broker"] = d["or_broker"].strip() if engine_openrung.valid_broker(d["or_broker"]) else ""
-        d["lantern_server"] = engine_lantern.clean_server(d["lantern_server"])
+        for p in LANTERN_PROFILES:
+            d[p + "_server"] = engine_lantern.clean_server(d[p + "_server"])
         if d["or_refresh_hours"] not in engine_openrung.REFRESH_HOURS:
             d["or_refresh_hours"] = engine_openrung.DEFAULT_REFRESH_HOURS
         if not (1024 <= d["http_port"] <= 65535) or d["http_port"] in (d["socks_port"], TOR_PORT, PSIPHON_PORT):
@@ -2757,40 +2771,45 @@ class Controller(QObject):
             out.append("warp")
         return out + ["psiphon_only"]
 
-    def lantern_server_in_use(self):
-        """{tag, auto, country_code, city} while lancore runs, else None."""
+    def _lantern_of(self, profile: str):
+        """The running lancore if it belongs to this profile."""
         c = self._lantern
+        return c if c is not None and c.data_dir == lantern_dir(profile) else None
+
+    def lantern_server_in_use(self, profile: str = "lantern"):
+        """{tag, auto, country_code, city} while lancore runs, else None."""
+        c = self._lantern_of(profile)
         return c.server if c is not None and c.alive and c.ready else None
 
-    def refresh_lantern(self) -> bool:
+    def refresh_lantern(self, profile: str = "lantern") -> bool:
         """Blocking. A fresh server list: from the running lancore, or from "lancore locations" when idle."""
-        c = self._lantern
+        c = self._lantern_of(profile)
         if c is not None and c.alive:
             return c.ready and c.ask_locations()
         if self.phase != "idle" or not os.path.exists(LANCORE_EXE):
             return False
-        return engine_lantern.fetch_locations(LANCORE_EXE, lantern_dir(), self._log,
+        return engine_lantern.fetch_locations(LANCORE_EXE, lantern_dir(profile), self._log,
                                               env=child_env(), creationflags=NO_WINDOW)
 
-    def lantern_account(self, command: str, creds=None):
+    def lantern_account(self, command: str, creds=None, profile: str = "lantern"):
         """Blocking "account" / "login" / "logout", only while disconnected: (answered, error, devices)."""
         if self.phase != "idle" or not os.path.exists(LANCORE_EXE):
             return False, "", []
-        return engine_lantern.run_account(LANCORE_EXE, lantern_dir(), command, creds, self._log,
+        return engine_lantern.run_account(LANCORE_EXE, lantern_dir(profile), command, creds, self._log,
                                           env=child_env(), creationflags=NO_WINDOW)
 
-    def recreate_lantern(self) -> bool:
+    def recreate_lantern(self, profile: str = "lantern") -> bool:
         if self.phase != "idle":
             return False
-        ok = engine_lantern.recreate(lantern_dir())
+        ok = engine_lantern.recreate(lantern_dir(profile))
         self._log("Lantern account: " + ("data deleted" if ok else "could not delete data"))
         return ok
 
-    def select_lantern(self, tag: str):
+    def select_lantern(self, tag: str, profile: str = "lantern"):
         """A new server while connected ("" = automatic); the running session keeps it for reconnects."""
-        c = self._lantern
+        c = self._lantern_of(profile)
         if c is not None and c.alive and c.ready and c.send("select", tag=tag or "auto"):
-            self.cfg().d["lantern_server"] = tag
+            self.cfg().d[profile + "_server"] = tag
 
     def _launch_lantern(self, s) -> bool:
         """lancore on the app's SOCKS port. A saved server that does not connect is replaced once by the automatic
@@ -2809,8 +2828,7 @@ class Controller(QObject):
                                           env=child_env(), creationflags=NO_WINDOW)
         core.on_quota = self.lantern_quota.emit
         try:
-            core.start(s.socks_port, server=server, smart=s.lantern_smart, ad_block=s.lantern_ad_block,
-                       skip_direct=s.lantern_skip_direct)
+            core.start(s.socks_port, server=server, **lantern_options(s))
         except OSError as e:
             self._log(f"Could not start the Lantern core: {e}")
             return False
