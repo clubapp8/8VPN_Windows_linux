@@ -11,6 +11,7 @@ AETHER_FROM_RELEASE=1 falls back to the upstream CluvexStudio release zip named 
     core/sing-box.exe
     core/fxcore.exe                (Firefox VPN core, built by the workflow's fxcore job)
     core/warpcore.exe              (WARP core, built from ./warpcore by the workflow's warpcore job)
+    core/lancore.exe               (Lantern core, built from ./lancore; optional)
     core/orcore.exe                (OpenRung core, built from ./orcore; it runs the same core/sing-box)
     core/wintun.dll
     core/versions.txt
@@ -212,13 +213,14 @@ def place_aether250():
     return ref
 
 
-def place_built(name):
-    """Copies a workflow-built Go core (warpcore, orcore) to core/ (header and sha256 checked).
+def place_built(name, optional=False):
+    """Copies a workflow-built Go core (warpcore, orcore, lancore) to core/ (header and sha256 checked).
     Set <NAME>_OPTIONAL=1 to continue without it (local development only)."""
     dist = os.environ.get(f"{name.upper()}_DIST") or os.path.join(ROOT, f"{name}-dist")
     exe = os.path.join(dist, name + EXE)
     if not os.path.isfile(exe):
-        if os.environ.get(f"{name.upper()}_OPTIONAL") == "1":
+        if optional or os.environ.get(f"{name.upper()}_OPTIONAL") == "1":
+            print(f"{name}{EXE} not found: built without it")
             return None
         raise SystemExit(f"{name}{EXE} not found at {exe} (built by the workflow's {name} job)")
     with open(exe, "rb") as f:
@@ -289,6 +291,7 @@ def main():
     a250 = place_aether250()
     warp = place_built("warpcore")
     openrung = place_built("orcore")
+    lantern = place_built("lancore", optional=True)   # the riskiest build: the app is built even without it
     fx = place_fxcore()
     with open(os.path.join(CORE, "versions.txt"), "w", encoding="utf-8") as f:
         f.write(f"aether={aether_label}\nsingbox={SINGBOX_VERSION}\n")
@@ -298,6 +301,8 @@ def main():
             f.write(f"warpcore={warp}\n")
         if openrung:
             f.write(f"orcore={openrung}\n")
+        if lantern:
+            f.write(f"lancore={lantern}\n")
         if not LINUX:
             f.write(f"wintun={WINTUN_VERSION}\n")
         if fx:

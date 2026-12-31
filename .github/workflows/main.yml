@@ -338,8 +338,83 @@ jobs:
           path: orcore-dist/
           if-no-files-found: error
 
+  # Lantern core (radiance, GPL-3.0). lancore/ is the Android app's lancore/ (same radiance version), built with
+  # -tags novpn: no TUN, only a local SOCKS5/HTTP listener. libutp is C++, so CGO is needed.
+  # This is the riskiest build: when it fails, the app is still built and released without it.
+  # The app does not start it yet.
+  lancore:
+    name: Lantern core (windows-amd64)
+    runs-on: windows-latest
+    continue-on-error: true
+    env:
+      GOTOOLCHAIN: auto
+      TAGS: novpn,with_gvisor,with_quic,with_dhcp,with_wireguard,with_utls,with_acme,with_clash_api,badlinkname,tfogo_checklinkname0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          check-latest: true
+          cache: false
+
+      - name: Resolve modules
+        working-directory: lancore
+        run: |
+          bash patch-radiance.sh
+          for i in 1 2 3 4; do
+            go mod tidy && exit 0
+            echo "go mod tidy failed (attempt $i), retrying"
+            sleep $((i * 15))
+          done
+          exit 1
+
+      - name: Build lancore
+        working-directory: lancore
+        env:
+          CGO_ENABLED: "1"
+          GOOS: windows
+          GOARCH: amd64
+          CC: gcc
+          CXX: g++
+        run: |
+          g++ --version
+          mkdir -p "$GITHUB_WORKSPACE/lancore-dist"
+          go build -trimpath -buildvcs=false -tags "$TAGS" \
+            -ldflags "-s -w -buildid= -checklinkname=0 -extldflags=-static" \
+            -o "$GITHUB_WORKSPACE/lancore-dist/lancore.exe" .
+
+      - name: Check and fingerprint the binary
+        working-directory: lancore-dist
+        run: |
+          test "$(head -c 2 lancore.exe)" = "MZ" || { echo "lancore.exe is not a Windows executable"; exit 1; }
+          # it must start on a PC without MinGW
+          dlls=$(objdump -p lancore.exe | grep 'DLL Name' || true)
+          echo "$dlls"
+          if grep -Eqi 'libstdc|libgcc|libwinpthread' <<<"$dlls"; then echo "lancore.exe needs MinGW DLLs"; exit 1; fi
+          ./lancore.exe version | grep -q '"event":"version"' || { echo "lancore does not start"; exit 1; }
+          sha256sum lancore.exe | cut -d' ' -f1 > lancore.exe.sha256
+          echo "$GITHUB_REPOSITORY@$GITHUB_SHA:lancore" > lancore.ref
+          ls -l; cat lancore.exe.sha256 lancore.ref
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: lancore-windows-amd64
+          path: lancore-dist/
+          if-no-files-found: error
+
+      # After the upload: a failing test marks the step but does not drop the program.
+      - name: Vet and test
+        working-directory: lancore
+        run: |
+          go vet -tags "$TAGS" .
+          go test -count=1 -tags "$TAGS" -ldflags=-checklinkname=0 .
+
   build:
-    needs: [fxcore, aether, aether250, aether-pt, warpcore, orcore]
+    needs: [fxcore, aether, aether250, aether-pt, warpcore, orcore, lancore]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -406,6 +481,19 @@ jobs:
         with:
           name: orcore-windows-amd64
           path: orcore-dist
+
+      - name: Download lancore
+        id: lancore
+        continue-on-error: true
+        uses: actions/download-artifact@v5
+        with:
+          name: lancore-windows-amd64
+          path: lancore-dist
+
+      - name: Warn when Lantern is missing
+        if: steps.lancore.outcome != 'success'
+        shell: bash
+        run: echo "::warning::lancore is missing, this build has no Lantern core. See the lancore job."
 
       - name: Download Psiphon and Lyrebird (built by the aether-pt job)
         uses: actions/download-artifact@v5

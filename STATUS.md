@@ -12,8 +12,8 @@
 - [x] 10 (کد و workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
 - [x] 11 (کد و تست منطق روی لینوکس با جایگزین Qt و orcore ساختگی؛ رابط واقعی Qt، هسته‌ی واقعی و ویندوز **تست‌نشده**)
 - [x] 12 (کد و تست پایتون و رندر offscreen روی لینوکس با orcore ساختگی؛ با هسته و broker واقعی و ویندوز **تست‌نشده**)
-- [ ] 13  ← **بخش بعدی** ⚙
-- [ ] 14
+- [x] 13 (workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
+- [ ] 14  ← **بخش بعدی**
 - [ ] 15
 - [ ] 16
 - [ ] 17
@@ -86,3 +86,8 @@
 - برای بخش 22: دکمه‌ی بازنشانی OpenRung ساخته شده (لوکیشن و recents می‌مانند).
 - برای بخش 24: کلیدهای or_* و openrung/recents.json در بکاپ بیایند.
 - تست جدید: tools/test_openrung_ui.py (در مرحله‌ی UI tests هر دو workflow).
+- بخش 12 در ریپو است (کامیت «12»). بیلد 9 تا 12 هنوز تأیید نشده.
+- بخش 13: desktop/lancore کپی android-ref/lancore است (همان نسخه‌ی radiance). تنها تغییر: patch-radiance.sh مسیر ویندوز (\\) را تبدیل می‌کند. پچ AutoDetectInterface اعمال می‌شود (orcore هم این مقدار را حذف می‌کند)؛ در حالت VPN حلقه نزدن بررسی شود.
+- بخش 13: job ‏lancore در هر دو workflow (CGO با gcc/g++، MinGW روی ویندوز، استاتیک)، خروجی core/lancore(.exe). job ‏continue-on-error است: اگر خطا دهد برنامه بدون Lantern ساخته و منتشر می‌شود؛ رنگ سبز کل run یعنی lancore ساخته شده نیست، خود job را ببین.
+- بخش 13: بیلد در محیط Claude ممکن نبود (ماژول‌های Go بسته بود).
+- برای بخش 14: lancore را به CORE_PROCS و HELPER_PROCS در core.py و به taskkill در installer.iss اضافه کن. توقف با SIGTERM؛ روی ویندوز فقط kill (اثرش روی data-dir بررسی شود). lancore/README.md دستورها و خروجی JSON را دارد.
