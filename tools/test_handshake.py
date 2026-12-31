@@ -33,7 +33,7 @@ for route in ("aether", "psiphon_only", "tor_only"):
 
 assert core.clean_exit_loc("de, nl") == "DE,NL" and core.clean_exit_loc("!ir") == "!IR"
 assert core.clean_exit_loc("Iran") == "" and core.clean_exit_loc("!") == ""
-s = snap(hv_mode="tor", hv_region="x1", exit_loc="zzz")
+s = snap(hv_mode="v2ray", hv_region="x1", exit_loc="zzz")
 s._sanitize()
 assert (s.hv_mode, s.hv_region, s.exit_loc) == ("off", "DE", "")
 print("OK")

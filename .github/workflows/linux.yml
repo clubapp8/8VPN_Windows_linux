@@ -538,6 +538,8 @@ jobs:
           python tools/test_lantern.py
           python tools/test_lantern_ui.py
           python tools/test_lantern_switch.py
+          python tools/test_helpers.py
+          python tools/test_v2_links.py
 
       - name: Build folder version
         run: |

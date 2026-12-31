@@ -268,18 +268,68 @@ class ExitCountrySheet(Sheet):
 
 
 def helper_fields(add, win, put, enabled=True):
-    """Handshake helper (--handshake-via): off or Psiphon, and the helper's country. put(**settings)."""
-    chips = Chips([("off", L("helper_off")), ("psiphon", "Psiphon")], S.hv_mode, lambda x: put(hv_mode=x), enabled)
+    """Handshake helper (--handshake-via): which one, and where it is (Android HelperFields). put(**settings)."""
+    chips = Chips([("off", L("helper_off")), ("psiphon", "Psiphon"), ("openrung", "OpenRung"), ("lantern", "Lantern"),
+                   ("tor", "Tor"), ("firefox", "Firefox")], S.hv_mode, lambda x: put(hv_mode=x), enabled)
     add(field(L("helper_title"), chips))
-    if S.hv_mode == "off":
+    mode = S.hv_mode
+    if mode == "off":
         return
 
-    def pick():
-        RegionSheet(win, S.hv_region, lambda cc: put(hv_region=cc or core.DEFAULTS["hv_region"])).exec()
+    if mode == "psiphon":
+        def pick():
+            RegionSheet(win, S.hv_region, lambda cc: put(hv_region=cc or core.DEFAULTS["hv_region"])).exec()
+        add(RegionRow(pick, enabled, S.hv_region))
+    elif mode == "openrung":
+        ui_openrung.location_fields(add, win, put, enabled)
+    elif mode == "lantern":
+        ui_lantern.location_fields(add, win, put, enabled, "lantern_hs")
+        bar = ui_lantern.UsageBar("lantern_hs")
+        add(bar)          # first placed in the page, then shown: a parentless widget would open its own window
+        bar.refresh()
+    elif mode == "tor":
+        add(field(L("bridges"), Chips([("auto", L("auto")), ("always", L("always")), ("never", L("never")),
+                                       ("custom", L("bridges_custom"))], S.tor_bridges,
+                                      lambda x: put(tor_bridges=x), enabled)))
+        if S.tor_bridges == "custom":
+            add(BridgeEditor(enabled))
+        add(label(L("helper_tor_hint"), "hint", True))
+    elif mode == "firefox":
+        _helper_firefox(add, win, put, enabled)
 
-    add(RegionRow(pick, enabled, S.hv_region))
+    if mode != "psiphon":   # Psiphon is run by Aether itself, so the app cannot stop it
+        row = SwitchRow(L("helper_stop_after"), S.hv_stop_after, lambda v: put(hv_stop_after=v))
+        row.setEnabled(enabled)
+        add(row)
+        add(label(L("helper_stop_after_hint"), "hint", True))
     add(label(L("helper_hint"), "hint", True))
     add(label(L("helper_no_transport"), "hint", True))
+
+
+def _helper_firefox(add, win, put, enabled):
+    """Server, location and accounts of the Firefox VPN helper (shared with the Firefox tab)."""
+    def pick_country():
+        from fx_locations_ui import FxLocationSheet
+        # the country first: "pick" without one is reset to "auto" (see Settings._sanitize)
+        FxLocationSheet(win, S.fx_country if S.fx_mode == "pick" else "",
+                        lambda cc: put(fx_country=cc, fx_mode="pick")).exec()
+
+    def pick_mode(mode):
+        if mode == "pick" and len(S.fx_country or "") != 2:
+            pick_country()
+        else:
+            put(fx_mode=mode)
+
+    def accounts():
+        win.open_settings()
+        win.settings.open_section("firefox")
+
+    add(field(L("fx_server"), Chips([("auto", L("fx_mode_auto")), ("fast", L("fx_mode_fast")),
+                                     ("pick", L("fx_mode_pick"))], S.fx_mode, pick_mode, enabled)))
+    add(field(L("fx_location"), FxCountryRow(pick_country, enabled)))
+    b = Btn(L("sec_firefox"), "tonal")
+    b.clicked.connect(accounts)
+    add(b)
 
 
 def exit_filter(add, win, put, enabled=True):

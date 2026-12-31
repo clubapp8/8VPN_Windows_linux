@@ -113,7 +113,8 @@ DEFAULTS = {
     "theme": "dark",
     "mode": "vpn",               # vpn | proxy
     "aether_ver": "2.5.0",       # 2.5.0 | 2.8.8 (installs from before this setting keep 2.8.8)
-    "hv_mode": "off",            # --handshake-via (2.5.0, plain Aether route): off | psiphon
+    "hv_mode": "off",            # --handshake-via (2.5.0, plain Aether route): one of HELPER_MODES
+    "hv_stop_after": False,      # stop a proxy helper once Aether is connected (not Psiphon, which Aether runs)
     "hv_region": "DE",           # Psiphon country of the handshake helper
     # OpenRung: chosen exit (both empty = automatic; a relay keeps its country for the fallback) and settings
     "or_country": "", "or_relay": "", "or_broker": "", "or_prefer_ipv4": False,
@@ -197,6 +198,8 @@ PROTOCOLS = [
 
 TOR_PORT, PSIPHON_PORT = 1820, 1821
 AETHER_FX_PORT = 1823   # internal SOCKS5 port of Aether when it feeds the Firefox core (Aether -> Firefox); loopback only
+AETHER_HV_PORT = 1824   # SOCKS5 port of the handshake helper (OpenRung / Lantern / Tor / Firefox); loopback only
+HELPER_MODES = ("off", "psiphon", "openrung", "lantern", "tor", "firefox")
 
 
 class Route:
@@ -300,6 +303,8 @@ def inner_ports(s) -> set:
     r = route_of(s)
     if r.name in ("aether_firefox", "aether_openrung") or (r.name == "firefox" and s.fx_fallback):
         return {AETHER_FX_PORT}
+    if helper_proxy(s):
+        return {AETHER_HV_PORT}
     return set()
 
 
@@ -353,6 +358,11 @@ def helper_possible(s) -> bool:
 
 def helper_active(s) -> bool:
     return helper_possible(s) and s.hv_mode != "off"
+
+
+def helper_proxy(s) -> str:
+    """The helper this app runs itself, as a SOCKS5 proxy for Aether; "" for off and for Psiphon."""
+    return s.hv_mode if helper_active(s) and s.hv_mode != "psiphon" else ""
 
 
 class Settings:
@@ -421,7 +431,7 @@ class Settings:
             d["socks_port"] = 1819
         if d["aether_ver"] not in AETHER_VERSIONS:
             d["aether_ver"] = DEFAULTS["aether_ver"]
-        if d["hv_mode"] not in ("off", "psiphon"):
+        if d["hv_mode"] not in HELPER_MODES:
             d["hv_mode"] = "off"
         cc = d["hv_region"].strip().upper()
         d["hv_region"] = cc if len(cc) == 2 and cc.isalpha() else DEFAULTS["hv_region"]
@@ -1569,7 +1579,9 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
         a += ["--route-block", csv(s.route_block)]
     if s.route_direct.strip():
         a += ["--route-direct", csv(s.route_direct)]
-    if s.upstream.strip():
+    # The core refuses a proxy helper together with --upstream.
+    proxy_helper = helper and s.hv_mode != "psiphon"
+    if s.upstream.strip() and not proxy_helper:
         a += ["--upstream", s.upstream.strip()]
 
     if r.psiphon:
@@ -1602,7 +1614,9 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
                     a += ["--tor-bridge-file", f]
                 except OSError:
                     pass
-    if helper:   # Aether runs Psiphon itself, only for the handshake
+    if proxy_helper:   # the app has already started the helper on its own port
+        a += ["--handshake-via", f"socks5://127.0.0.1:{AETHER_HV_PORT}"]
+    elif helper:       # Aether runs Psiphon itself, only for the handshake
         a += ["--handshake-via", s.hv_region]
         exe = _pt_bin("psiphon-tunnel-core" + EXE)
         if exe:
@@ -2369,6 +2383,8 @@ class Controller(QObject):
         self._fx = None                  # FirefoxCore of this session (routes firefox / aether_firefox)
         self._or = None                  # OpenRungCore of this session (routes openrung / aether_openrung)
         self._lantern = None             # LanternCore of this session (route lantern)
+        self._hv = ""                    # handshake helper that is running beside Aether ("" = none)
+        self._hv_tor = None              # its process when that helper is Tor (a second Aether)
         self._fx_chained = False         # route firefox: Mozilla was not reachable directly, Aether feeds fxcore now
         self._singbox = None
         self._sb_started = False
@@ -2628,7 +2644,12 @@ class Controller(QObject):
             raise Fatal("lantern_err_missing")
         if uses_openrung(s) and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
             raise Fatal("core_missing")
-        if fx_route:
+        helper = helper_proxy(s)
+        if helper == "lantern" and not os.path.exists(LANCORE_EXE):
+            raise Fatal("lantern_err_missing")
+        if helper == "openrung" and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
+            raise Fatal("core_missing")
+        if fx_route or helper == "firefox":
             if not os.path.exists(FXCORE_EXE):
                 raise Fatal("core_missing")
             if not Fx.has_account:
@@ -2643,7 +2664,7 @@ class Controller(QObject):
         ports = {s.socks_port, exit_port(s)} | inner_ports(s)
         if http_on(s):
             ports.add(s.http_port)
-        if fx_route:
+        if fx_route or helper == "firefox":
             Fx.release_management()   # the session's core takes over the data folder
         if s.free_ports and any(port_open(p) for p in ports):
             kill_leftovers(self._log)
@@ -2728,7 +2749,72 @@ class Controller(QObject):
             inner = Eff(s)
             inner.over(**engine_warp.aether_overrides(s, sni_names))
             return self._launch_aether(inner, fresh)
+        if helper_proxy(s):
+            return self._launch_with_helper(s, fresh)
         return self._launch_aether(s, fresh)
+
+    def _launch_with_helper(self, s, fresh: bool) -> bool:
+        """OpenRung, Lantern, Tor or Firefox VPN on its own port first; Aether then makes its handshake through it
+        (TunnelService.startWithHelper)."""
+        mode = helper_proxy(s)
+        self._stop_helper()
+        own = Eff(s)
+        own.over(hv_mode="off", socks_port=AETHER_HV_PORT, socks_share=False, http_enabled=False,
+                 http_share=False, system_proxy=False)
+        self._log(f"Starting the handshake helper: {mode}")
+        if mode == "tor":   # a second Aether that runs Tor alone; up once a real request got through
+            own.over(route="tor_only")
+            if not self._launch_aether(own, fresh):
+                return False
+            self._hv_tor, self._aether = self._aether, None
+        elif mode == "firefox":
+            if not self._launch_firefox(own):
+                return False
+        elif mode == "lantern":   # its own account and server; no quota alert or route switch for it
+            if not self._run_lantern(own, own.lantern_hs_server, "lantern_hs"):
+                return False
+        elif not self._launch_openrung(own):
+            return False
+        if self._stop.is_set():
+            return False
+        self._hv = mode
+        self._log("The helper is up, starting Aether with --handshake-via")
+        if not self._launch_aether(s, fresh):
+            return False
+        if s.hv_stop_after:
+            self._stop_helper_when_working(s)
+        return True
+
+    def _stop_helper_when_working(self, s):
+        """Stops the helper of a connected Aether, but only after a real request has gone through the tunnel
+        (TunnelService.stopHelper). If the link drops, the next attempt starts both again."""
+        self._sleep(3.0)   # let the connection move to the direct line
+        if self._stop.is_set():
+            return
+        if not socks_get(exit_port(s), "cp.cloudflare.com", "/generate_204", 10):
+            self._log("The tunnel did not answer yet: the helper stays on")
+            return
+        self._stop_helper()
+        self._log("Connected: the helper was stopped")
+
+    def _stop_helper(self):
+        mode, self._hv = self._hv, ""
+        p, self._hv_tor = self._hv_tor, None
+        if p is not None:
+            self._kill(p)
+        if mode == "lantern":
+            self._stop_lantern()
+        elif mode == "openrung":
+            self._stop_or()
+        elif mode == "firefox":
+            self._stop_fx()
+
+    def _helper_dead(self) -> bool:
+        """A helper that is meant to be running has exited (Android ChainCore.alive)."""
+        if self._hv == "tor":
+            return self._hv_tor is None or self._hv_tor.poll() is not None
+        c = {"lantern": self._lantern, "openrung": self._or, "firefox": self._fx}.get(self._hv)
+        return bool(self._hv) and (c is None or not c.alive)
 
     FX_MIN_BPS = 20 * 1024   # below this the direct Mozilla path counts as throttled (bytes/s)
 
@@ -2821,14 +2907,15 @@ class Controller(QObject):
         self._log("Lantern: the saved server did not connect, trying automatic")
         return self._run_lantern(s, "")
 
-    def _run_lantern(self, s, server: str) -> bool:
+    def _run_lantern(self, s, server: str, profile: str = "lantern") -> bool:
         """One lancore run; it is up once it reports "connected"."""
         self._stop_lantern()
-        core = engine_lantern.LanternCore(LANCORE_EXE, lantern_dir(), self._log,
+        core = engine_lantern.LanternCore(LANCORE_EXE, lantern_dir(profile), self._log,
                                           env=child_env(), creationflags=NO_WINDOW)
-        core.on_quota = self.lantern_quota.emit
+        if profile == "lantern":   # the alert and the automatic switch are for the Lantern route only
+            core.on_quota = self.lantern_quota.emit
         try:
-            core.start(s.socks_port, server=server, **lantern_options(s))
+            core.start(s.socks_port, server=server, **lantern_options(s, profile))
         except OSError as e:
             self._log(f"Could not start the Lantern core: {e}")
             return False
@@ -3332,6 +3419,8 @@ class Controller(QObject):
             return "r_core"
         if aether_used and (self._aether is None or self._aether.poll() is not None):
             return "r_core"
+        if self._helper_dead():
+            return "r_core"
         if s.mode == "vpn" and not self._tun_busy \
                 and (self._singbox is None or self._singbox.poll() is not None):
             return "r_tun"
@@ -3401,7 +3490,8 @@ class Controller(QObject):
     def _teardown(self):
         with self._td_lock:
             # TUN first (removes the routes), then the core, then the system proxy.
-            had = False
+            had = bool(self._hv) or self._hv_tor is not None
+            self._stop_helper()
             for attr in ("_singbox", "_lantern", "_or", "_aether"):
                 if attr == "_or":   # before Aether, which carries it; it needs its own stop (see engine_openrung)
                     had = had or self._or is not None
