@@ -68,7 +68,7 @@ import json, os, signal, socket, sys, time
 a = sys.argv
 d = a[a.index("-data-dir") + 1]
 port = int(a[a.index("-port") + 1]) if "-port" in a else 0
-open(os.path.join(d, "singbox-fake.json"), "w").close()
+if "connect" in a: open(os.path.join(d, "singbox-fake.json"), "w").close()   # "list" writes no config
 l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.bind(("127.0.0.1", port)); l.listen(8)
 if "list" in a:
     if "-upstream" in a: sys.exit(1)          # the first way fails, the direct one works

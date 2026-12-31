@@ -215,7 +215,6 @@ jobs:
           if-no-files-found: error
 
   # WARP core (MASQUE). warpcore/ is an unchanged copy of the Android app's warpcore/; the Go tests run on this OS.
-  # The app does not start it yet.
   warpcore:
     name: WARP core (windows-amd64)
     runs-on: windows-latest
@@ -273,7 +272,7 @@ jobs:
           if-no-files-found: error
 
   # OpenRung core. orcore/ is an unchanged copy of the Android app's orcore/ (with its patched connectcore).
-  # It runs a separate sing-box: here the same official release the app already ships. The app does not start it yet.
+  # It runs a separate sing-box: here the same official release the app already ships.
   orcore:
     name: OpenRung core (windows-amd64)
     runs-on: windows-latest
@@ -342,7 +341,6 @@ jobs:
   # Lantern core (radiance, GPL-3.0). lancore/ is the Android app's lancore/ (same radiance version), built with
   # -tags novpn: no TUN, only a local SOCKS5/HTTP listener. libutp is C++, so CGO is needed.
   # This is the riskiest build: when it fails, the app is still built and released without it.
-  # The app does not start it yet.
   lancore:
     name: Lantern core (windows-amd64)
     runs-on: windows-latest

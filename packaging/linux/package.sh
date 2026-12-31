@@ -39,12 +39,12 @@ Priority: optional
 Architecture: amd64
 Installed-Size: $SIZE
 Maintainer: Clubapp8 <noreply@users.noreply.github.com>
-Homepage: https://github.com/clubapp8/8VPN_Windows
-Depends: libc6 (>= 2.31)
+Homepage: https://github.com/clubapp8/8VPN_Windows_linux
+Depends: libc6 (>= 2.35)
 Recommends: libcap2-bin, pkexec | policykit-1, libxcb-cursor0, libxkbcommon-x11-0, libegl1, libgl1
-Description: 8 VPN - Aether, Psiphon, Tor and Firefox VPN client
+Description: 8 VPN - VPN and proxy client with several cores
  Routes the whole computer (TUN mode) or only the system proxy through
- Aether, Psiphon, Tor or Mozilla's Firefox VPN servers.
+ Aether, Psiphon, Tor, Firefox VPN, WARP, OpenRung, Lantern or V2Ray.
 CTL
 cat > "$PKG/DEBIAN/postinst" <<'POST'
 #!/bin/sh
