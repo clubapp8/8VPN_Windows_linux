@@ -119,7 +119,7 @@ DEFAULTS = {
     "or_country": "", "or_relay": "", "or_broker": "", "or_prefer_ipv4": False,
     "or_refresh_hours": engine_openrung.DEFAULT_REFRESH_HOURS,
     # Lantern: chosen server tag ("" = automatic), smart routing, ad blocking, and (smart only) skip-direct
-    "lantern_server": "", "lantern_smart": False, "lantern_ad_block": False, "lantern_skip_direct": False,
+    "lantern_server": "", "lantern_server_cc": "", "lantern_server_city": "", "lantern_smart": False, "lantern_ad_block": False, "lantern_skip_direct": False,
     "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
     "protocol": "masque",        # wg | masque | gool | gool_classic | mim
@@ -2735,6 +2735,27 @@ class Controller(QObject):
             return False
         self._log("Aether is up, starting Firefox VPN behind it")
         return self._launch_firefox(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
+
+    def lantern_server_in_use(self):
+        """{tag, auto, country_code, city} while lancore runs, else None."""
+        c = self._lantern
+        return c.server if c is not None and c.alive and c.ready else None
+
+    def refresh_lantern(self) -> bool:
+        """Blocking. A fresh server list: from the running lancore, or from "lancore locations" when idle."""
+        c = self._lantern
+        if c is not None and c.alive:
+            return c.ready and c.ask_locations()
+        if self.phase != "idle" or not os.path.exists(LANCORE_EXE):
+            return False
+        return engine_lantern.fetch_locations(LANCORE_EXE, lantern_dir(), self._log,
+                                              env=child_env(), creationflags=NO_WINDOW)
+
+    def select_lantern(self, tag: str):
+        """A new server while connected ("" = automatic); the running session keeps it for reconnects."""
+        c = self._lantern
+        if c is not None and c.alive and c.ready and c.send("select", tag=tag or "auto"):
+            self.cfg().d["lantern_server"] = tag
 
     def _launch_lantern(self, s) -> bool:
         """lancore on the app's SOCKS port. A saved server that does not connect is replaced once by the automatic

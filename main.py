@@ -16,6 +16,7 @@ from fx_signin_ui import FxBridge
 from fx_summary_ui import FxPoller, FxSummaryChip, tray_tooltip
 import fx_usage
 import core
+import ui_lantern
 import ui_openrung
 import ui_warp
 from core import S, TELEGRAM, VERSION, Controller
@@ -699,6 +700,8 @@ class HomePage(QWidget):
             sv.addWidget(w)
         self.fx_chip = FxSummaryChip()      # email + data left of the active Firefox account (hidden on other routes)
         v.addWidget(self.fx_chip)
+        self.lantern_bar = ui_lantern.UsageBar()
+        v.addWidget(self.lantern_bar)
         self.warp_card, self.warp_card_l = card((16, 16, 16, 16), 12)   # WARP (Go core) without a device
         self.warp_card.hide()
         v.addWidget(self.warp_card)
@@ -769,6 +772,7 @@ class HomePage(QWidget):
             self.fx_chip.hide()
 
     def update_all(self):
+        self.lantern_bar.refresh()
         self.update_fx_chip()
         ph, idle = self.ctl.phase, self.idle
         live = ph == "connected"
@@ -905,7 +909,9 @@ class HomePage(QWidget):
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
         elif r.family == "lantern":
-            add(label(L("lantern_hint"), "hint", True))   # one route only; server choice comes later
+            ui_lantern.location_fields(add, self.win, self.put, self.idle)   # one route only
+            ui_lantern.routing_fields(add, self.put, self.idle)
+            add(label(L("lantern_hint"), "hint", True))
         elif r.family == "openrung":
             ui_openrung.location_fields(add, self.win, self.put, self.idle)   # one route only
             add(label(L("or_hint"), "hint", True))
@@ -1053,6 +1059,7 @@ SECTIONS = (   # key, title (i18n key), icon
     ("core", "sec_core", "bolt"),
     ("warp", "sec_warp", "bolt"),
     ("openrung", "core_openrung", "globe"),
+    ("lantern", "core_lantern", "globe"),
     ("routing", "sec_routing", "globe"),
     ("psiphon", "sec_psiphon", "send"),
     ("tor", "sec_tor", "lock"),
@@ -1358,6 +1365,15 @@ class SettingsPage(QWidget):
             def put_or_quiet(**kw):
                 S.set(**kw)
             ui_openrung.settings_panel(g.addWidget, self.win, put_or, put_or_quiet)
+
+        elif sec == "lantern":
+            g = new_card()
+
+            def put_lantern(**kw):
+                S.set(**kw)
+                self.build()
+                self.win.home.refresh()
+            ui_lantern.settings_panel(g.addWidget, self.win, put_lantern)
 
         elif sec == "routing":
             g = new_card()

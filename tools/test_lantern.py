@@ -20,9 +20,23 @@ assert not c.ready and c.failure == "no server"
 c.on_line('{"event":"server","tag":"t","auto":true,"country_code":"DE","city":"B"}')
 c.on_line('{"event":"datacap","enabled":true,"bytes_left":5}')
 c.on_line('{"event":"locations","servers":[{"tag":"t"}]}')
-assert c.server["country_code"] == "DE" and c.quota["bytes_left"] == 5 and c.locations == [{"tag": "t"}]
+assert c.server["country_code"] == "DE" and c.quota["bytes_left"] == 5 and [x["tag"] for x in c.locations] == ["t"]
 c.on_line("panic: x")
 assert lines[-1] == "panic: x" and not c.send("locations")
+
+# saved list and data allowance
+d = os.path.join(tmp, "q")
+assert el.store_locations(d, [{"tag": "t", "country_code": "de"}, {"tag": ""}]) and not el.store_locations(d, [])
+assert el.cached_locations(d)[0]["country_code"] == "DE" and len(el.cached_locations(d)) == 1
+el.store_quota(d, {"enabled": True, "bytes_left": 5, "bytes_allotted": 10, "reset_at": "2030-01-01T00:00:00.123456789Z"}, 1000)
+el.store_quota(d, {"exhausted": True}, 2000)
+q = el.saved_quota(d, 3000)
+assert q["bytes_left"] == 0 and q["bytes_allotted"] == 10 and q["reset_at"].startswith("2030")
+assert el.saved_quota(d, 2_000_000_000) is None
+el.store_quota(d, {"enabled": True}, 1000)
+assert el.saved_quota(d, 1000 + 86399) and el.saved_quota(d, 1000 + 86401) is None
+el.store_quota(d, {"enabled": False}, 1000)
+assert el.saved_quota(d, 1001) is None
 
 def snap(**kw):
     return core.Snapshot(dict(core.DEFAULTS, **kw))
@@ -40,6 +54,8 @@ if os.name != "nt":
         f.write(f"""#!{sys.executable}
 import json, os, signal, socket, sys, time
 a = sys.argv
+if a[1] == "locations":
+    print(json.dumps(dict(event="locations", servers=[dict(tag="n1", country_code="NL")])), flush=True); sys.exit(0)
 d, port = a[a.index("-data-dir") + 1], int(a[a.index("-port") + 1])
 if "-server" in a:
     print(json.dumps(dict(event="status", status="failed", error="gone")), flush=True); sys.exit(1)
@@ -47,12 +63,15 @@ l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.
 signal.signal(signal.SIGTERM, lambda *x: (open(os.path.join(d, "term"), "w").close(), sys.exit(0)))
 print(json.dumps(dict(event="status", status="connected")), flush=True)
 for line in sys.stdin:
-    open(os.path.join(d, "cmd"), "w").write(line)
+    open(os.path.join(d, "cmd"), "a").write(line)
+    if "locations" in line:
+        print(json.dumps(dict(event="locations", servers=[dict(tag="live")])), flush=True)
 time.sleep(30)
 """)
     os.chmod(fake, 0o755)
     core.LANCORE_EXE = fake
     ctl = core.Controller()
+    assert ctl.refresh_lantern() and el.cached_locations(core.lantern_dir())[0]["tag"] == "n1"
     s = core.Eff(snap(route="lantern", mode="proxy", system_proxy=False, socks_port=18196, free_ports=False,
                       lantern_server="old"))
     assert ctl._bring_up(s, False) and ctl._lantern.ready and ctl._core_dead(s) == ""
@@ -62,6 +81,9 @@ time.sleep(30)
         if os.path.exists(os.path.join(core.lantern_dir(), "cmd")):
             break
         ctl._sleep(0.1)
+    ctl.phase = "connected"
+    assert ctl.refresh_lantern() and el.cached_locations(core.lantern_dir())[0]["tag"] == "live"
+    ctl.phase = "idle"
     ctl._teardown()
     assert ctl._lantern is None and os.path.exists(os.path.join(core.lantern_dir(), "term"))
     assert os.path.exists(os.path.join(core.lantern_dir(), "cmd"))

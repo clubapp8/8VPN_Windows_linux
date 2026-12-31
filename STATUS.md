@@ -14,7 +14,8 @@
 - [x] 12 (کد و تست پایتون و رندر offscreen روی لینوکس با orcore ساختگی؛ با هسته و broker واقعی و ویندوز **تست‌نشده**)
 - [x] 13 (workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
 - [x] 14 (کد و تست پایتون روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
-- [ ] 15  ← **بخش بعدی**
+- [x] 15a (لوکیشن، نوار حجم، تنظیمات مسیریابی؛ کد و تست پایتون و رندر offscreen روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
+- [ ] 15b (حساب، هشدار تمام شدن حجم، دکمه‌های رفتن به مسیر دیگر، جابه‌جایی خودکار و برگشت)  ← **بخش بعدی**
 - [ ] 16
 - [ ] 17
 - [ ] 18
@@ -99,3 +100,9 @@
 - بخش 14: مثل openrung، در حالت VPN هسته بعد از TUN ری‌استارت نمی‌شود. چون پچ lancore مقدار auto_detect_interface را خاموش می‌کند، حلقه نزدن، DNS سیستم و اتصال‌های قبل از TUN روی ویندوز و لینوکس باید تست شود.
 - برای بخش 15: LanternCore در engine_lantern.py لوکیشن‌ها، سرور فعلی و datacap را در حافظه نگه می‌دارد (ذخیره روی دیسک ندارد)؛ send("select", tag=…) و send("locations") آماده است. «lancore locations/quota/account» نباید همزمان با connect روی همان data-dir اجرا شود. Clear cache پوشه‌ی lantern را پاک نمی‌کند (حساب آنجاست).
 - تست جدید: tools/test_lantern.py
+- بخش 15 به 15a و 15b تقسیم شد.
+- 15a: ui_lantern.py؛ فهرست سرور و حجم در DATA_DIR/lantern/app_locations.json و app_quota.json. «lancore locations» فقط وقتی idle است اجرا می‌شود و با شروع اتصال kill می‌شود. انتخاب سرور در حالت وصل با دستور select اعمال می‌شود.
+- 15a: تغییر مسیریابی و تبلیغات از اتصال بعدی اعمال می‌شود. دکمه‌ی لوکیشن زیر دکمه‌ی اتصال نیست (مثل OpenRung).
+- برای 15b: LanternAccount*.kt، LanternQuotaAlert.kt، LanternAutoSwitch.kt. دستورهای account/login/logout در lancore/README.md؛ همزمان با connect روی همان data-dir اجرا نشوند (engine_lantern.stop_query / _query_lock). بعد از ورود و خروج app_locations.json و app_quota.json پاک شوند.
+- برای بخش 16: پروفایل هندشیک یعنی پوشه و تنظیم جدا؛ توابع engine_lantern همین حالا data_dir می‌گیرند.
+- تست جدید: tools/test_lantern_ui.py

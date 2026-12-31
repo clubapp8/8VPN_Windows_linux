@@ -2,11 +2,14 @@
 
 lancore serves SOCKS5 and HTTP on one 127.0.0.1 port, prints one JSON event per line and reads commands from
 stdin (lancore/README.md). No Qt in this module."""
+import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import time
 
 STOP_WAIT = 6.0      # lancore closes its tunnel first
 CONNECT_LIMIT = 120  # seconds; longer than lancore's own 90 s, so that its error reaches the log
@@ -51,6 +54,7 @@ class LanternCore:
         self.locations = []       # [{tag, protocol, country, country_code, city}]
         self.server = None        # {tag, auto, country_code, city} of the server in use
         self.quota = None         # the last "datacap" event
+        self.list_count = 0       # lists received, to wait for the answer of "locations"
         self._write = threading.Lock()
 
     @property
@@ -60,6 +64,7 @@ class LanternCore:
 
     def start(self, port, **options):
         """options: server, smart, ad_block, skip_direct (see core_args). Call once per instance."""
+        stop_query()     # one user of the data folder at a time
         os.makedirs(self.data_dir, mode=0o700, exist_ok=True)
         args = core_args(self.data_dir, port, timezone=time_zone(), **options)
         self.log("exec: lancore " + " ".join(args))
@@ -81,6 +86,17 @@ class LanternCore:
         except (OSError, ValueError):
             return False
 
+    def ask_locations(self, wait=5.0) -> bool:
+        before = self.list_count
+        if not self.send("locations"):
+            return False
+        end = time.time() + wait
+        while time.time() < end:
+            if self.list_count != before:
+                return True
+            time.sleep(0.1)
+        return False
+
     def on_line(self, line: str):
         try:
             e = json.loads(line)
@@ -97,13 +113,15 @@ class LanternCore:
         elif event == "proxy":
             self.log(f"Lantern: local proxy on port {e.get('port')}")
         elif event == "locations":
-            if e.get("servers"):
-                self.locations = e["servers"]
+            if store_locations(self.data_dir, e.get("servers")):
+                self.locations = clean_locations(e["servers"])
+                self.list_count += 1
         elif event == "server":
             self.server = {k: e.get(k, "") for k in ("tag", "auto", "country_code", "city")}
             self.log(f"Lantern: server {self.server['country_code']} {self.server['city']}".rstrip())
         elif event == "datacap":
             self.quota = e
+            store_quota(self.data_dir, e)
             self.log("Lantern: " + line)     # as received: "no cap sent" differs from a failed request
         elif event == "error":
             self.log(f"Lantern: {e.get('error', '')}")
@@ -145,3 +163,145 @@ class LanternCore:
             p.stdin.close()
         except Exception:
             pass
+
+
+# ---- server list and data allowance kept for the window (LanternCore.kt: cached, storeQuota, savedQuota)
+# Own file names: the folder is also lancore's data dir.
+LIST_LIMIT = 75      # seconds for "lancore locations"
+_query = None        # the running "lancore locations", ended before a connect uses the same folder
+_query_lock = threading.Lock()
+
+
+def _read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _write_json(path, data):
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    try:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def clean_locations(servers) -> list:
+    out = []
+    for s in servers if isinstance(servers, list) else []:
+        if isinstance(s, dict) and clean_server(s.get("tag")):
+            item = {k: str(s.get(k) or "") for k in ("protocol", "country", "city")}
+            item.update(tag=clean_server(s["tag"]), country_code=str(s.get("country_code") or "").upper())
+            out.append(item)
+    return out
+
+
+def cached_locations(data_dir) -> list:
+    return clean_locations(_read_json(os.path.join(data_dir, "app_locations.json")))
+
+
+def store_locations(data_dir, servers) -> bool:
+    """Keeps a non-empty list; False when there was nothing to keep."""
+    items = clean_locations(servers)
+    if items:
+        _write_json(os.path.join(data_dir, "app_locations.json"), items)
+    return bool(items)
+
+
+def _reset_time(text):
+    try:
+        t = str(text).replace("Z", "+00:00")
+        t = re.sub(r"(\.\d{6})\d+", r"\1", t)     # Go sends nanoseconds
+        d = datetime.datetime.fromisoformat(t)
+        return d.timestamp() if d.tzinfo else None
+    except ValueError:
+        return None
+
+
+def saved_quota(data_dir, now=None):
+    """The allowance of the current period, or None. A value ends at its reset time, or a day after it was
+    saved when there is no reset time (or one that had already passed when the value arrived)."""
+    q = _read_json(os.path.join(data_dir, "app_quota.json"))
+    if not isinstance(q, dict) or not isinstance(q.get("saved_at"), (int, float)):
+        return None
+    now = time.time() if now is None else now
+    reset = _reset_time(q["reset_at"]) if q.get("reset_at") else None
+    end = reset if reset is not None and reset > q["saved_at"] else q["saved_at"] + 86400
+    return q if now < end else None
+
+
+def store_quota(data_dir, event, now=None):
+    """Keeps a "datacap" event. No cap (for example Pro) removes the saved value."""
+    path = os.path.join(data_dir, "app_quota.json")
+    q = {"enabled": event.get("enabled") is True, "exhausted": event.get("exhausted") is True}
+    for k in ("bytes_left", "bytes_allotted"):
+        if isinstance(event.get(k), int):
+            q[k] = max(event[k], 0)
+    if event.get("reset_at"):
+        q["reset_at"] = str(event["reset_at"])
+    now = time.time() if now is None else now
+    if q["exhausted"]:     # may come without numbers: keep the ones of the same period
+        old = saved_quota(data_dir, now) or {}
+        q["bytes_left"] = 0
+        for k in ("bytes_allotted", "reset_at"):
+            if k not in q and k in old:
+                q[k] = old[k]
+    if not q["enabled"] and not q["exhausted"]:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+        return
+    q["saved_at"] = now
+    _write_json(path, q)
+
+
+def stop_query():
+    p = _query
+    if p is not None:
+        try:
+            p.kill()
+            p.wait(2)
+        except Exception:
+            pass
+
+
+def fetch_locations(exe, data_dir, log=print, env=None, creationflags=0) -> bool:
+    """Blocking "lancore locations". Never while "connect" uses the same folder."""
+    global _query
+    if not _query_lock.acquire(blocking=False):
+        return False
+    timer = None
+    try:
+        os.makedirs(data_dir, mode=0o700, exist_ok=True)
+        _query = p = subprocess.Popen([exe, "locations", "-data-dir", data_dir], cwd=data_dir,
+                                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      env=env, creationflags=creationflags)
+        timer = threading.Timer(LIST_LIMIT, p.kill)
+        timer.daemon = True
+        timer.start()
+        ok = False
+        for raw in iter(p.stdout.readline, b""):
+            try:
+                e = json.loads(raw.decode("utf-8", "replace"))
+                if e["event"] == "locations":
+                    ok = store_locations(data_dir, e.get("servers")) or ok
+                elif e["event"] == "status" and e.get("status") == "failed":
+                    log(f"Lantern: server list failed {e.get('error', '')}")
+            except (ValueError, TypeError, KeyError, AttributeError):
+                pass
+        p.wait(5)
+        return ok
+    except (OSError, subprocess.SubprocessError) as e:
+        log(f"Lantern: server list failed ({e})")
+        return False
+    finally:
+        if timer:
+            timer.cancel()
+        _query = None
+        _query_lock.release()
