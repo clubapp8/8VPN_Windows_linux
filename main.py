@@ -884,7 +884,7 @@ class HomePage(QWidget):
         pick_route = lambda x: self.put(route=x)
         route = lambda keys: field(L("route"), Chips([(k, ROUTE_LABEL[k]) for k in keys], r.name, pick_route))
         if r.family == "aether":
-            add(route(("aether", "aether_psiphon", "aether_tor", "aether_firefox")))
+            add(route(("aether", "aether_psiphon", "aether_tor", "aether_firefox", "aether_openrung")))
             if r.name == "aether_psiphon":
                 add(field(L("region"), RegionRow(self.pick_region)))
             if r.name in ("aether_psiphon", "aether_tor"):   # elsewhere --exit-loc is not sent
@@ -900,6 +900,8 @@ class HomePage(QWidget):
             add(field(L("psiphon_mode"), Chips([("auto", L("auto")), ("cdn", "CDN")], S.psiphon_mode, lambda x: self.put(psiphon_mode=x))))
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
+        elif r.family == "openrung":
+            add(label(L("or_auto_hint"), "hint", True))   # one route only; the relay is picked automatically
         elif r.family == "warp":
             ui_warp.quick_panel(add, self.put, self.open_warp_settings, self.idle)   # one route only
         else:

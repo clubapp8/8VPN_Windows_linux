@@ -8,7 +8,7 @@ import core, main
 from PyQt6.QtWidgets import QApplication
 
 app = QApplication([])
-assert main.home_tab_rows() == [["aether", "psiphon", "tor", "warp"], ["firefox"]]
+assert main.home_tab_rows() == [["aether", "psiphon", "tor", "warp"], ["firefox", "openrung"]]
 picked = []
 t = main.HomeTabs(picked.append)
 t.set_items("aether", True, "2.5.0")

@@ -26,6 +26,7 @@ from collections import deque
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import engine_openrung
 import engine_warp
 
 from gateway import ShareGateway
@@ -88,6 +89,7 @@ AETHER_EXE = os.path.join(CORE_DIR, "aether" + EXE)
 AETHER250_EXE = os.path.join(CORE_DIR, "aether250" + EXE)
 FXCORE_EXE = os.path.join(CORE_DIR, "fxcore" + EXE)
 WARPCORE_EXE = os.path.join(CORE_DIR, "warpcore" + EXE)
+ORCORE_EXE = os.path.join(CORE_DIR, "orcore" + EXE)
 FX_DATA_DIR = os.path.join(DATA_DIR, "firefox")      # fxcore data folder: %APPDATA%\\8VPN\\firefox (Windows), ~/.config/8VPN/firefox (Linux)
 SINGBOX_EXE = os.path.join(CORE_DIR, "sing-box" + EXE)
 WINTUN_DLL = os.path.join(CORE_DIR, "wintun.dll")
@@ -213,6 +215,9 @@ ROUTES = {r.name: r for r in (
     Route("aether_firefox", "aether", 0, 0, 0, 0, "Aether → Firefox", 1),
     # WARP over MASQUE: never chained, TCP only. settings warp_engine: Aether 2.5.0 or the standalone warpcore.
     Route("warp", "warp", 0, 0, 0, 0, "WARP"),
+    # OpenRung volunteer relays (orcore + its own sing-box). "aether_openrung" = Aether feeds orcore (-upstream).
+    Route("openrung", "openrung", 0, 0, 1, 0, "OpenRung"),
+    Route("aether_openrung", "aether", 0, 0, 0, 0, "Aether → OpenRung"),
 )}
 
 
@@ -234,6 +239,10 @@ def uses_firefox(s) -> bool:
     return route_of(s).uses_firefox == 1
 
 
+def uses_openrung(s) -> bool:
+    return route_of(s).name in ("openrung", "aether_openrung")
+
+
 def fx_country_arg(s) -> str:
     """What fxcore's -country flag gets: "" = recommended, "fastest", or a 2-letter country code."""
     if s.fx_mode == "fast":
@@ -248,7 +257,7 @@ def inner_ports(s) -> set:
     """Extra internal loopback ports the route needs besides socks_port / exit_port (Aether feeding fxcore;
     also Firefox alone when fx_fallback may start Aether)."""
     r = route_of(s)
-    if r.name == "aether_firefox" or (r.name == "firefox" and s.fx_fallback):
+    if r.name in ("aether_firefox", "aether_openrung") or (r.name == "firefox" and s.fx_fallback):
         return {AETHER_FX_PORT}
     return set()
 
@@ -286,7 +295,8 @@ def active_label(s=None) -> str:
     if r.name == "warp":
         return "WARP · MASQUE" if warp_go(s) else "WARP · Aether · MASQUE"
     return {"aether": proto, "aether_psiphon": f"{proto} → Psiphon", "aether_tor": f"{proto} → Tor",
-            "psiphon_reverse": "Psiphon → MASQUE (HTTP/2)", "tor_reverse": "Tor → MASQUE (HTTP/2)"}.get(r.name, r.label)
+            "psiphon_reverse": "Psiphon → MASQUE (HTTP/2)", "tor_reverse": "Tor → MASQUE (HTTP/2)",
+            "aether_openrung": f"{proto} → OpenRung"}.get(r.name, r.label)
 
 
 def clean_exit_loc(v: str) -> str:
@@ -467,6 +477,8 @@ def split_args(v: str):
 
 
 def socks_bind(s) -> str:
+    if uses_openrung(s):   # orcore listens on loopback only; other devices use "share all"
+        return "127.0.0.1"
     return clean_host(s.socks_host) if s.socks_share else "127.0.0.1"
 
 
@@ -478,6 +490,8 @@ def http_on(s) -> bool:
     """The Aether HTTP proxy runs when it is switched on for this PC, for other devices, or both (two independent
     switches), and always in Proxy mode with the system proxy."""
     if uses_firefox(s):   # fxcore has no HTTP listener (Android: !usesFirefox); the exit is SOCKS5 only
+        return False
+    if uses_openrung(s):  # its one port already serves SOCKS5 and HTTP
         return False
     return bool(s.http_enabled or s.http_share or (s.mode == "proxy" and s.system_proxy))
 
@@ -694,6 +708,8 @@ def share_entries(s):
         for n, ip in hosts(s.share_all_host):
             if ip != "127.0.0.1":
                 rows.append(("all", n, f"{ip}:{s.share_all_port}"))
+    if uses_openrung(s):   # one loopback port for both; only "share all" reaches other devices
+        return rows + [(k, "local", f"127.0.0.1:{exitp}") for k in ("socks", "http")]
     socks_local_ok = (not s.socks_share) or clean_host(s.socks_host) == "0.0.0.0"
     http_local_ok = http_on(s) and ((not s.http_share) or clean_host(s.http_host) == "0.0.0.0")
     if socks_local_ok:
@@ -798,8 +814,8 @@ def free_port(port: int, log=print) -> bool:
     return False
 
 
-CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
-HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
+CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
+HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
 
 
 def _is_core_proc(p, want) -> bool:
@@ -1570,14 +1586,14 @@ def singbox_dns_server(s, dns: str) -> dict:
     DNS over TCP works. Mozilla's proxy only connects to the web ports (80, 443, 8080, 8443), so for the Firefox routes
     the names are resolved over HTTPS (port 443) instead (SingBox.kt dnsServer). Resolvers that do not answer DoH on
     their IP address are replaced by Cloudflare."""
-    if not uses_firefox(s):
+    if not uses_firefox(s) and not uses_openrung(s):
         return {"type": "tcp", "tag": "remote", "server": dns, "detour": "proxy"}
     return {"type": "https", "tag": "remote", "server": dns if dns in FX_DOH_BY_IP else "1.1.1.1", "detour": "proxy"}
 
 
 def singbox_config(s, stack=None) -> dict:
     r = route_of(s)
-    v6 = s.ip_version != "4" and not r.slow
+    v6 = s.ip_version != "4" and not r.slow and not uses_openrung(s)   # a relay may have no IPv6
     addr = ["172.19.0.1/30"] + (["fdfe:dcba:9876::1/126"] if v6 else [])
     dns_server = (csv(s.dns).split(",")[0] if s.dns.strip() else "") or "1.1.1.1"
     # Everything that runs from the core folder (aether, psiphon, lyrebird, ...) must leave directly.
@@ -2300,6 +2316,7 @@ class Controller(QObject):
         self._gen = 0                    # bumped on every start, so a late stop() cannot kill a new session
         self._aether = None
         self._fx = None                  # FirefoxCore of this session (routes firefox / aether_firefox)
+        self._or = None                  # OpenRungCore of this session (routes openrung / aether_openrung)
         self._fx_chained = False         # route firefox: Mozilla was not reachable directly, Aether feeds fxcore now
         self._singbox = None
         self._sb_started = False
@@ -2471,7 +2488,8 @@ class Controller(QObject):
                     # QUIC (h3) is often cut by the network after a few seconds, so alternate between
                     # h3 and h2 on each drop to find one that stays up.
                     r = route_of(s)
-                    if r.family == "aether" and not r.no_warp and not r.uses_firefox and s.protocol in ("masque", "mim") \
+                    if r.family == "aether" and not r.no_warp and not r.uses_firefox and not uses_openrung(s) \
+                            and s.protocol in ("masque", "mim") \
                             and not helper_active(s):
                         nxt = "h2" if s.carrier == "h3" else "h3"
                         self._log(f"Link dropped. Trying {nxt.upper()} on the next attempt")
@@ -2545,10 +2563,12 @@ class Controller(QObject):
                 raise Fatal("core_missing")
             if not os.path.isfile(engine_warp.config_path(DATA_DIR)):
                 raise Fatal("warp_err_no_identity")
-        else:
+        elif route_of(s).name != "openrung":
             exe = AETHER250_EXE if route_of(s).name == "warp" else aether_exe(s)
             if not os.path.exists(exe) and (not fx_route or route_of(s).name == "aether_firefox"):
                 raise Fatal("core_missing")
+        if uses_openrung(s) and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
+            raise Fatal("core_missing")
         if fx_route:
             if not os.path.exists(FXCORE_EXE):
                 raise Fatal("core_missing")
@@ -2593,6 +2613,8 @@ class Controller(QObject):
                 addr = f"socks={local_of(socks_bind(s))}:{s.socks_port}"   # WinINET SOCKS form; fxcore is SOCKS5 only
             else:
                 addr = f"{local_of(http_bind(s))}:{s.http_port}"
+            if uses_openrung(s):
+                addr = f"127.0.0.1:{s.socks_port}"   # the mixed port speaks HTTP too
             set_system_proxy(addr)
             self._proxy_on = True
             self._log(f"system proxy set to {addr}")
@@ -2604,6 +2626,12 @@ class Controller(QObject):
         through Aether (-> _launch_chained). aether_firefox: always through Aether. Anything else: aether.exe.
         Fatal(<fx_err_*>) (no account, quota, ...) is never retried and never falls back."""
         r = route_of(s)
+        if uses_openrung(s) and (s.socks_share or s.http_share):
+            self._log('OpenRung: SOCKS/HTTP sharing is not available, use "share all"')
+        if r.name == "openrung":
+            return self._launch_openrung(s)
+        if r.name == "aether_openrung":
+            return self._launch_chained_openrung(s, fresh)
         if r.name == "firefox":
             if not self._fx_chained:
                 if self._launch_firefox(s):
@@ -2668,6 +2696,42 @@ class Controller(QObject):
             return False
         self._log("Aether is up, starting Firefox VPN behind it")
         return self._launch_firefox(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
+
+    def _launch_chained_openrung(self, s, fresh: bool) -> bool:
+        """Aether first, on its own loopback port; orcore then reaches the broker and the relays through it
+        (TunnelService.startChainedOpenRung)."""
+        inner = Eff(s)
+        inner.over(route="aether", hv_mode="off", socks_port=AETHER_FX_PORT, socks_share=False, http_enabled=False,
+                   http_share=False, system_proxy=False)
+        if not self._launch_aether(inner, fresh):
+            return False
+        self._log("Aether is up, starting OpenRung behind it")
+        return self._launch_openrung(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
+
+    def _launch_openrung(self, s, upstream: str = None) -> bool:
+        """Runs orcore on the app's SOCKS port; it is up once it reports "connected"."""
+        self._stop_or()
+        core = engine_openrung.OpenRungCore(ORCORE_EXE, SINGBOX_EXE, os.path.join(DATA_DIR, "openrung"), self._log,
+                                            env=child_env(), creationflags=NO_WINDOW)
+        try:
+            core.start(s.socks_port, upstream, prefer_ipv4=not engine_openrung.has_ipv6())
+        except OSError as e:
+            self._log(f"Could not start the OpenRung core: {e}")
+            return False
+        self._or = core
+        t0 = time.time()
+        while not self._stop.is_set() and time.time() - t0 < engine_openrung.CONNECT_LIMIT:
+            if not core.alive or (upstream and (self._aether is None or self._aether.poll() is not None)):
+                return False
+            if core.ready and port_open(s.socks_port):
+                return True
+            self._sleep(0.3)
+        return False
+
+    def _stop_or(self):
+        c, self._or = self._or, None
+        if c is not None:
+            c.stop()
 
     def _launch_aether(self, s, fresh: bool) -> bool:
         """Starts aether.exe (s may be the inner settings of a chained start) and waits until its exit port really
@@ -2791,6 +2855,7 @@ class Controller(QObject):
             if p is not None:
                 self._kill(p)
             self._stop_fx()
+            self._stop_or()
             kill_leftovers(lambda m: None, HELPER_PROCS)
             ports = {s.socks_port, exit_port(s)} | inner_ports(s)
             for _ in range(20):
@@ -3071,7 +3136,9 @@ class Controller(QObject):
         r = route_of(s)
         fx_used = r.uses_firefox == 1
         # Aether runs: on its own routes, and under fxcore (aether_firefox, or firefox after the fallback).
-        aether_used = (not fx_used) or r.name == "aether_firefox" or self._fx_chained
+        aether_used = ((not fx_used) or r.name == "aether_firefox" or self._fx_chained) and r.name != "openrung"
+        if uses_openrung(s) and (self._or is None or not self._or.alive):
+            return "r_core"
         if fx_used and (self._fx is None or not self._fx.alive):
             return "r_core"
         if aether_used and (self._aether is None or self._aether.poll() is not None):
@@ -3095,6 +3162,8 @@ class Controller(QObject):
         limit = max(s.ping_limit(), 4) if slow else s.ping_limit()
         every = max(s.ping_every(), 5) if slow else s.ping_every()
         alive_window = 15.0 if slow else 0.0
+        if uses_openrung(s):   # it moves to another relay by itself: be patient (TunnelService: selfHealing)
+            timeout, every, alive_window = 12, max(every, 10), 20.0
         fails = 0
         xp = exit_port(s)
         while not self._stop.is_set():
@@ -3144,7 +3213,11 @@ class Controller(QObject):
         with self._td_lock:
             # TUN first (removes the routes), then the core, then the system proxy.
             had = False
-            for attr in ("_singbox", "_aether"):
+            for attr in ("_singbox", "_or", "_aether"):
+                if attr == "_or":   # before Aether, which carries it; it needs its own stop (see engine_openrung)
+                    had = had or self._or is not None
+                    self._stop_or()
+                    continue
                 p = getattr(self, attr)
                 setattr(self, attr, None)
                 if p is not None:
