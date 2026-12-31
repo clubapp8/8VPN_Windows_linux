@@ -16,6 +16,7 @@ from fx_signin_ui import FxBridge
 from fx_summary_ui import FxPoller, FxSummaryChip, tray_tooltip
 import fx_usage
 import core
+import ui_warp
 from core import S, TELEGRAM, VERSION, Controller
 from ui_kit import (L, Btn, Card, Chips, ClickCard, ConnectButton, Dot, Icon, IconButton, LogoMark, SectionTitle,
                     Segmented, Sheet, SwitchRow, Tile, flag_pixmap, fmt_rate, paint_icon, pal, qss, rtl)
@@ -697,6 +698,9 @@ class HomePage(QWidget):
             sv.addWidget(w)
         self.fx_chip = FxSummaryChip()      # email + data left of the active Firefox account (hidden on other routes)
         v.addWidget(self.fx_chip)
+        self.warp_card, self.warp_card_l = card((16, 16, 16, 16), 12)   # WARP (Go core) without a device
+        self.warp_card.hide()
+        v.addWidget(self.warp_card)
         v.addSpacing(4)
         v.addWidget(self.setup)
 
@@ -752,6 +756,7 @@ class HomePage(QWidget):
         fam = core.route_of(S).family
         self.seg_fam.set_items(fam, self.idle, core.cfg().aether_ver)
         self.build_panel()
+        self.build_warp_card()
         self.update_all()
 
     def on_fx_summary(self, sm):
@@ -861,6 +866,13 @@ class HomePage(QWidget):
         fm = self.loglbl.fontMetrics()
         self.loglbl.setText("\n".join(fm.elidedText(l, Qt.TextElideMode.ElideRight, 340) for l in lines))
 
+    def build_warp_card(self):
+        clear_layout(self.warp_card_l)
+        show = self.idle and ui_warp.needs_device()
+        if show:
+            ui_warp.register_card(self.warp_card_l.addWidget, self.win.warp_reg)
+        self.warp_card.setVisible(show)
+
     # ---- panel
     def build_panel(self):
         self.build_sni()
@@ -889,7 +901,7 @@ class HomePage(QWidget):
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
         elif r.family == "warp":
-            pass    # one route only; its options are not in the interface yet
+            ui_warp.quick_panel(add, self.put, self.open_warp_settings, self.idle)   # one route only
         else:
             add(route(("tor_only", "tor_reverse")))
             add(field(L("bridges"), Chips([("auto", L("auto")), ("always", L("always")), ("never", L("never")),
@@ -930,6 +942,10 @@ class HomePage(QWidget):
             return
         lst = S.sni_list if (not v or core.sni_names(S.sni_list)) else core.DEFAULTS["sni_list"]
         self.put(sni_mode="custom" if v else "auto", sni_list=lst)
+
+    def open_warp_settings(self):
+        self.win.open_settings()
+        self.win.settings.open_section("warp")
 
     def pick_fx_mode(self, mode):
         """Auto / Fast / Choose chip. "Choose" without a location yet opens the list first: the
@@ -1026,6 +1042,7 @@ class HomePage(QWidget):
 SECTIONS = (   # key, title (i18n key), icon
     ("general", "sec_general", "settings"),
     ("core", "sec_core", "bolt"),
+    ("warp", "sec_warp", "bolt"),
     ("routing", "sec_routing", "globe"),
     ("psiphon", "sec_psiphon", "send"),
     ("tor", "sec_tor", "lock"),
@@ -1306,6 +1323,19 @@ class SettingsPage(QWidget):
             text(g, L("endpoint"), "endpoint", L("endpoint_hint"), True)
             text(g, L("endpoint2"), "endpoint2", L("endpoint_hint"), True)
             text(g, L("upstream"), "upstream", L("upstream_hint"))
+
+        elif sec == "warp":
+            g = new_card()
+
+            def put_warp(**kw):
+                S.set(**kw)
+                self.build()
+                self.win.home.refresh()
+
+            def put_quiet(**kw):
+                S.set(**kw)
+                self.win.home.refresh()
+            ui_warp.settings_panel(g.addWidget, put_warp, put_quiet, self.win.warp_reg, not running)
 
         elif sec == "routing":
             g = new_card()
@@ -1643,6 +1673,7 @@ class MainWindow(QWidget):
         outer.addWidget(self.stack)
         self.fx_bridge = FxBridge(self)       # one account service shared by Home, Settings and the tray
         self.fx_svc = self.fx_bridge.service()
+        self.warp_reg = ui_warp.Registrar(self.on_warp_device, ctl._log)
         self.home, self.settings, self.logs, self.about = HomePage(self), SettingsPage(self), LogsPage(self), AboutPage(self)
         for pg in (self.home, self.settings, self.logs, self.about):
             self.stack.addWidget(pg)
@@ -1687,6 +1718,11 @@ class MainWindow(QWidget):
         if name in self._dirty:
             self._dirty.discard(name)
             getattr(self, name).build()
+
+    def on_warp_device(self):
+        """A WARP registration started or ended."""
+        self.home.refresh()
+        self.mark_dirty("settings")
 
     def refresh(self):
         sheet = qss()
@@ -1757,6 +1793,9 @@ class MainWindow(QWidget):
         if self.ctl.phase == "idle":
             h._err = ""
             h._reason = ""
+            if ui_warp.needs_device():   # WARP (Go core): register now, the next click connects (Android)
+                self.warp_reg.start()
+                return
             if S.mode == "vpn" and not core.is_admin():
                 h._err = L("need_admin_ask")
                 h.update_status_line()
