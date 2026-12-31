@@ -113,6 +113,9 @@ DEFAULTS = {
     "aether_ver": "2.5.0",       # 2.5.0 | 2.8.8 (installs from before this setting keep 2.8.8)
     "hv_mode": "off",            # --handshake-via (2.5.0, plain Aether route): off | psiphon
     "hv_region": "DE",           # Psiphon country of the handshake helper
+    # OpenRung: chosen exit (both empty = automatic; a relay keeps its country for the fallback) and settings
+    "or_country": "", "or_relay": "", "or_broker": "", "or_prefer_ipv4": False,
+    "or_refresh_hours": engine_openrung.DEFAULT_REFRESH_HOURS,
     "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
     "protocol": "masque",        # wg | masque | gool | gool_classic | mim
@@ -237,6 +240,10 @@ def exit_port(s) -> int:
 
 def uses_firefox(s) -> bool:
     return route_of(s).uses_firefox == 1
+
+
+def openrung_dir() -> str:
+    return os.path.join(DATA_DIR, "openrung")
 
 
 def uses_openrung(s) -> bool:
@@ -388,6 +395,11 @@ class Settings:
         if d["route"] not in ROUTES:
             d["route"] = "aether"
         engine_warp.sanitize(d)
+        d["or_country"] = engine_openrung.clean_country(d["or_country"])
+        d["or_relay"] = engine_openrung.clean_relay(d["or_relay"])
+        d["or_broker"] = d["or_broker"].strip() if engine_openrung.valid_broker(d["or_broker"]) else ""
+        if d["or_refresh_hours"] not in engine_openrung.REFRESH_HOURS:
+            d["or_refresh_hours"] = engine_openrung.DEFAULT_REFRESH_HOURS
         if not (1024 <= d["http_port"] <= 65535) or d["http_port"] in (d["socks_port"], TOR_PORT, PSIPHON_PORT):
             d["http_port"] = 1822 if d["socks_port"] != 1822 else 1823
         for k in ("max_tries", "ping_fails", "ping_interval", "mtu", "retry_delay_ms"):
@@ -2709,12 +2721,48 @@ class Controller(QObject):
         return self._launch_openrung(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
 
     def _launch_openrung(self, s, upstream: str = None) -> bool:
-        """Runs orcore on the app's SOCKS port; it is up once it reports "connected"."""
+        """Runs orcore with the chosen exit. A chosen relay that does not answer falls back to its country
+        (TunnelService.startOpenRung)."""
+        data = openrung_dir()
+        country, relay = s.or_country, s.or_relay
+        if relay:
+            if engine_openrung.is_stale(data, s.or_refresh_hours, s.or_broker):
+                self.refresh_openrung(s, (upstream,))
+            country, relay = engine_openrung.resolve(country, relay, engine_openrung.cached_relays(data))
+        ok = self._run_openrung(s, upstream, country, relay)
+        if not ok and relay and country and not self._stop.is_set() \
+                and not (upstream and (self._aether is None or self._aether.poll() is not None)):
+            self._log(f"OpenRung: relay unavailable, trying {country}")
+            ok = self._run_openrung(s, upstream, country, "")
+        if ok:
+            engine_openrung.add_recent(data, s.or_country, s.or_relay)
+            if engine_openrung.is_stale(data, s.or_refresh_hours, s.or_broker):
+                ways = (f"127.0.0.1:{s.socks_port}", upstream)   # through the tunnel first
+                threading.Thread(target=self.refresh_openrung, args=(s, ways), daemon=True).start()
+        return ok
+
+    def openrung_ways(self) -> tuple:
+        """How a relay list asked for from the window reaches the broker: the running tunnel first."""
+        s = self.cfg()
+        if self.phase == "connected" and uses_openrung(s):
+            return (f"127.0.0.1:{exit_port(s)}", None)
+        return (None,)
+
+    def refresh_openrung(self, s, ways=(None,)) -> bool:
+        """Blocking. Fetches the relay list with the broker of [s]."""
+        if not os.path.exists(ORCORE_EXE):
+            return False
+        return engine_openrung.refresh_relays(ORCORE_EXE, openrung_dir(), s.or_broker, ways, self._log,
+                                              env=child_env(), creationflags=NO_WINDOW)
+
+    def _run_openrung(self, s, upstream, country: str, relay: str) -> bool:
+        """One orcore run on the app's SOCKS port; it is up once it reports "connected"."""
         self._stop_or()
-        core = engine_openrung.OpenRungCore(ORCORE_EXE, SINGBOX_EXE, os.path.join(DATA_DIR, "openrung"), self._log,
+        core = engine_openrung.OpenRungCore(ORCORE_EXE, SINGBOX_EXE, openrung_dir(), self._log,
                                             env=child_env(), creationflags=NO_WINDOW)
         try:
-            core.start(s.socks_port, upstream, prefer_ipv4=not engine_openrung.has_ipv6())
+            core.start(s.socks_port, upstream, s.or_prefer_ipv4 or not engine_openrung.has_ipv6(),
+                       country, relay, s.or_broker)
         except OSError as e:
             self._log(f"Could not start the OpenRung core: {e}")
             return False

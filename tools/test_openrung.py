@@ -25,6 +25,31 @@ assert not os.path.exists(os.path.join(tmp, "singbox-1.json"))
 def snap(**kw):
     return core.Snapshot(dict(core.DEFAULTS, **kw))
 
+# exit choice and settings on the command line
+assert eo.core_args("d", "sb", 1, country="DE")[-2:] == ["-country", "DE"]
+a = eo.core_args("d", "sb", 1, country="DE", relay="r1", broker="https://b.example")
+assert a[-4:] == ["-relay", "r1", "-broker", "https://b.example"] and "-country" not in a
+assert eo.valid_broker("") and eo.valid_broker("https://b.example/x") and eo.valid_broker("http://127.0.0.1:8")
+for bad in ("b.example", "http://b.example", "https://u@b.example", "https://", "https://a b", "https://h:x"):
+    assert not eo.valid_broker(bad), bad
+S = core.S
+S.set(or_country=" de ", or_relay="-bad", or_broker="nope", or_refresh_hours=5)
+assert (S.or_country, S.or_relay, S.or_broker, S.or_refresh_hours) == ("DE", "", "", 24)
+S.set(or_country="")
+
+# relay list cache, fallback to the country, recents
+text = '{"relays":[{"id":"r1","label":"A","country":"Germany","country_code":"de","city":"B","class":"x"}]}'
+relays = eo.parse_relays(text)
+assert relays[0]["country_code"] == "DE" and eo.parse_relays("{}") == [] and eo.parse_relays("x") == []
+assert eo.resolve("DE", "r1", relays) == ("DE", "r1") and eo.resolve("DE", "gone", relays) == ("DE", "")
+assert eo.resolve("DE", "r1", []) == ("DE", "r1")
+rd = os.path.join(tmp, "rec")
+for cc in ("DE", "NL", "FR", "US", "SE", "NL"):
+    eo.add_recent(rd, cc, "")
+eo.add_recent(rd, "", "")
+assert eo.recents(rd) == [("NL", ""), ("SE", ""), ("US", ""), ("FR", "")]
+assert eo.is_stale(rd, 24)
+
 for route in ("openrung", "aether_openrung"):
     s = snap(route=route, socks_share=True, http_share=True, mode="proxy", system_proxy=True)
     assert core.socks_bind(s) == "127.0.0.1" and not core.http_on(s) and core.exit_port(s) == s.socks_port
@@ -41,9 +66,15 @@ if os.name != "nt":
         f.write(f"""#!{sys.executable}
 import json, os, signal, socket, sys, time
 a = sys.argv
-d, port = a[a.index("-data-dir") + 1], int(a[a.index("-port") + 1])
+d = a[a.index("-data-dir") + 1]
+port = int(a[a.index("-port") + 1]) if "-port" in a else 0
 open(os.path.join(d, "singbox-fake.json"), "w").close()
 l = socket.socket(); l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.bind(("127.0.0.1", port)); l.listen(8)
+if "list" in a:
+    if "-upstream" in a: sys.exit(1)          # the first way fails, the direct one works
+    print('{{"relays":[{{"id":"r1","label":"A","country":"Germany","country_code":"DE"}}]}}'); sys.exit(0)
+if "-relay" in a:
+    print(json.dumps(dict(event="status", status="failed", error="down")), flush=True); sys.exit(1)
 signal.signal(signal.SIGTERM, lambda *x: (open(os.path.join(d, "term"), "w").close(), sys.exit(0)))
 print(json.dumps(dict(event="status", status="connected", relay="fake")), flush=True)
 time.sleep(30)
@@ -60,6 +91,19 @@ time.sleep(30)
     assert ctl._or is None and os.path.exists(os.path.join(data, "term"))
     assert not os.path.exists(os.path.join(data, "singbox-fake.json"))
     assert ctl._core_dead(s) == "r_core"
+
+    # list: every way is tried; the cache remembers which broker it came from
+    assert eo.refresh_relays(fake, rd, "", ("127.0.0.1:1", None), lambda m: None)
+    assert eo.cached_relays(rd)[0]["id"] == "r1" and not eo.is_stale(rd, 6) and eo.is_stale(rd, 6, "https://other")
+
+    # a chosen relay that is down falls back to its country; the choice itself is kept
+    ctl.logs.clear()
+    s = core.Eff(snap(route="openrung", mode="proxy", system_proxy=False, socks_port=18197, or_country="DE",
+                      or_relay="r1"))
+    assert ctl._launch_openrung(s) and ctl._or.ready
+    assert any("-relay r1" in x for x in ctl.logs) and any("-country DE" in x for x in ctl.logs)
+    assert eo.recents(data) == [("DE", "r1")]
+    ctl._stop_or()
 
     # aether_openrung: Aether (faked) first, then orcore with it as upstream
     calls = []

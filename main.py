@@ -16,6 +16,7 @@ from fx_signin_ui import FxBridge
 from fx_summary_ui import FxPoller, FxSummaryChip, tray_tooltip
 import fx_usage
 import core
+import ui_openrung
 import ui_warp
 from core import S, TELEGRAM, VERSION, Controller
 from ui_kit import (L, Btn, Card, Chips, ClickCard, ConnectButton, Dot, Icon, IconButton, LogoMark, SectionTitle,
@@ -887,6 +888,9 @@ class HomePage(QWidget):
             add(route(("aether", "aether_psiphon", "aether_tor", "aether_firefox", "aether_openrung")))
             if r.name == "aether_psiphon":
                 add(field(L("region"), RegionRow(self.pick_region)))
+            if r.name == "aether_openrung":
+                ui_openrung.location_fields(add, self.win, self.put, self.idle)
+                add(label(L("or_via_aether_hint"), "hint", True))
             if r.name in ("aether_psiphon", "aether_tor"):   # elsewhere --exit-loc is not sent
                 exit_filter(add, self.win, self.put, self.idle)
             add(field(L("protocol"), Chips(core.PROTOCOLS, S.protocol, lambda x: self.put(protocol=x))))
@@ -901,7 +905,8 @@ class HomePage(QWidget):
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
         elif r.family == "openrung":
-            add(label(L("or_auto_hint"), "hint", True))   # one route only; the relay is picked automatically
+            ui_openrung.location_fields(add, self.win, self.put, self.idle)   # one route only
+            add(label(L("or_hint"), "hint", True))
         elif r.family == "warp":
             ui_warp.quick_panel(add, self.put, self.open_warp_settings, self.idle)   # one route only
         else:
@@ -1045,6 +1050,7 @@ SECTIONS = (   # key, title (i18n key), icon
     ("general", "sec_general", "settings"),
     ("core", "sec_core", "bolt"),
     ("warp", "sec_warp", "bolt"),
+    ("openrung", "core_openrung", "globe"),
     ("routing", "sec_routing", "globe"),
     ("psiphon", "sec_psiphon", "send"),
     ("tor", "sec_tor", "lock"),
@@ -1338,6 +1344,18 @@ class SettingsPage(QWidget):
                 S.set(**kw)
                 self.win.home.refresh()
             ui_warp.settings_panel(g.addWidget, put_warp, put_quiet, self.win.warp_reg, not running)
+
+        elif sec == "openrung":
+            g = new_card()
+
+            def put_or(**kw):
+                S.set(**kw)
+                self.build()
+                self.win.home.refresh()
+
+            def put_or_quiet(**kw):
+                S.set(**kw)
+            ui_openrung.settings_panel(g.addWidget, self.win, put_or, put_or_quiet)
 
         elif sec == "routing":
             g = new_card()

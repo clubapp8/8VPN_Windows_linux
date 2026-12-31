@@ -446,6 +446,7 @@ jobs:
           python tools/test_fx_main_alert.py
           python tools/test_warp_ui.py
           python tools/test_openrung.py
+          python tools/test_openrung_ui.py
 
       - name: Build folder version
         run: |
