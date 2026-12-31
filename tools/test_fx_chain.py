@@ -11,7 +11,7 @@ core.IS_WIN = True
 core.port_open = lambda p: True
 core.kill_leftovers = lambda *a, **k: None
 core.identity_restore = lambda *a, **k: None
-core.os.path.exists = lambda p, _e=os.path.exists: True if str(p).endswith(".exe") else _e(p)
+core.os.path.exists = lambda p, _e=os.path.exists: True if str(p).endswith(".exe") or p in (core.AETHER_EXE, core.SINGBOX_EXE, core.FXCORE_EXE) else _e(p)
 
 class FakeProc:
     def __init__(self): self.rc = None; self.returncode = None
@@ -165,7 +165,7 @@ _, s = mk("aether"); s.over(dns="94.140.14.14"); assert core.singbox_config(s)["
 # TUN outbound points at fxcore's socks port; fxcore.exe leaves directly
 _, s = mk("aether_firefox"); cfg = core.singbox_config(s)
 assert cfg["outbounds"][0]["server_port"] == s.socks_port
-assert "fxcore.exe" in cfg["route"]["rules"][1]["process_name"]
+assert os.path.basename(core.FXCORE_EXE) in cfg["route"]["rules"][1]["process_name"]
 
 # 11) inner ports / http
 _, s = mk("firefox", fallback=True); assert core.inner_ports(s) == {core.AETHER_FX_PORT}

@@ -29,7 +29,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from gateway import ShareGateway
 
 APP_NAME = "8VPN"
-VERSION = "8.10.1"
+VERSION = "8.11"
 AETHER_CORE_VERSION = "v2.8.8"   # the Aether core (clubapp8/8_Aether) shown in Settings and About
 TELEGRAM = "https://t.me/Clubapp8"
 
@@ -1227,9 +1227,11 @@ def socks_download(port: int, host: str, path: str, max_bytes: int, budget: floa
 
 
 # ------------------------------------------------------------ updates
-# Desktop builds are published in the Android repository's releases, next to the APK.
-RELEASES_PAGE = "https://github.com/clubapp8/8vpn/releases"
-RELEASES_API = "https://api.github.com/repos/clubapp8/8vpn/releases?per_page=30"
+# Desktop builds are published in this repository's own releases (the Android app has its own repository).
+# release.yml rewrites UPDATE_REPO with the repository it runs in, so a fork checks its own releases.
+UPDATE_REPO = "clubapp8/8VPN_Windows_linux"
+RELEASES_PAGE = f"https://github.com/{UPDATE_REPO}/releases"
+RELEASES_API = f"https://api.github.com/repos/{UPDATE_REPO}/releases?per_page=30"
 
 
 def _ver_parts(v: str):

@@ -199,6 +199,7 @@ sys.stdin.read()   # stops when stdin closes
     assert core.Fx.peek() is c and core.Fx.session_running
     assert core.Fx.with_api(lambda k: k.status()) == {"running": True}
     core.Fx.session = None
+    real_name = os.path.basename(core.FXCORE_EXE)   # before the fake replaces it
     core.FXCORE_EXE, core.FX_DATA_DIR = exe, os.path.join(tmp, "fxdata2")
     assert core.Fx.account_count() == 0 and not core.Fx.has_account
     os.makedirs(os.path.join(core.FX_DATA_DIR, "accounts", "x1"))
@@ -221,7 +222,7 @@ sys.stdin.read()   # stops when stdin closes
     core.FxLocationCache.save(locs, lc)
     back = core.FxLocationCache.load(lc)
     assert [(l.code, l.name, l.city, l.recommended) for l in back] == [("US", "USA", "NY", True)]
-    assert os.path.basename(core.FXCORE_EXE) in core.HELPER_PROCS and os.path.basename(core.FXCORE_EXE) in core.CORE_PROCS
+    assert real_name in core.HELPER_PROCS and real_name in core.CORE_PROCS
 
     c.token = "wrong"
     assert c.status() is None

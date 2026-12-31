@@ -61,7 +61,7 @@ Proxy mode : Windows system proxy → Aether HTTP 127.0.0.1:1822 → Internet
 | **Psiphon tunnel core** | Circumvention transport used by the Psiphon routes | https://github.com/Psiphon-Labs/psiphon-tunnel-core |
 | **Lyrebird** | Tor pluggable transport used by the Tor routes | https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird |
 | **Tor Project** | Tor network | https://www.torproject.org |
-| **Firefox VPN core** (arman-vpn-client by armanlife, GPL-3.0; uses Mozilla's servers) | The Firefox VPN route (`fxcore.exe`, built from upstream by the workflow); sign in with your own Firefox Account | https://github.com/armanlife/arman-vpn-client |
+| **Firefox VPN core** (ClubWizard, based on arman-vpn-client by armanlife, GPL-3.0; uses Mozilla's servers) | The Firefox VPN route (`fxcore.exe`, built from upstream by the workflow); sign in with your own Firefox Account | https://github.com/clubapp8/ClubWizard |
 | **Python and PyQt6** | The application and its interface | https://www.riverbankcomputing.com/software/pyqt/ |
 
 ### Requirements
@@ -84,7 +84,7 @@ Proxy mode : Windows system proxy → Aether HTTP 127.0.0.1:1822 → Internet
 8 VPN is free software released under the **GNU AGPL-3.0** (see [LICENSE](LICENSE)). It is built on top of the projects listed above. Thank you to all of their authors and contributors.
 
 - Aether is AGPL-3.0, so this project is AGPL-3.0 too.
-- The Firefox VPN core (arman-vpn-client by armanlife) is **GPL-3.0**. It is downloaded and built from upstream by the workflow and runs as a separate program (`fxcore.exe`); only its small runner (`fxcore/main.go`) is in this repository. It is credited in the app under Settings → Firefox VPN and About.
+- The Firefox VPN core (ClubWizard, based on arman-vpn-client by armanlife) is **GPL-3.0**. It is downloaded and built from upstream by the workflow and runs as a separate program (`fxcore.exe`); its runner is `cmd/fxcore` in that repository. It is credited in the app under Settings → Firefox VPN and About.
 - Firefox VPN is an **unofficial** client. Firefox and Mozilla are trademarks of Mozilla; 8 VPN is not made or endorsed by Mozilla. Use only accounts you are allowed to use and follow Mozilla's terms.
 - Aether's trademark policy asks derivative products to use their own name and branding, so the app is named **8 VPN** and the core is only credited.
 
@@ -141,7 +141,7 @@ Proxy mode : Windows system proxy → Aether HTTP 127.0.0.1:1822 → Internet
 | **Psiphon tunnel core** | ترنسپورت دورزدن فیلترینگ برای مسیرهای Psiphon | https://github.com/Psiphon-Labs/psiphon-tunnel-core |
 | **Lyrebird** | ترنسپورت Pluggable تور برای مسیرهای Tor | https://gitlab.torproject.org/tpo/anti-censorship/pluggable-transports/lyrebird |
 | **Tor Project** | شبکه‌ی تور | https://www.torproject.org |
-| **هسته‌ی Firefox VPN** (arman-vpn-client از armanlife، GPL-3.0؛ با سرورهای Mozilla) | مسیر Firefox VPN (`fxcore.exe`، ساخته‌شده از سورس اصلی توسط workflow)؛ با اکانت Firefox خودتان وارد می‌شوید | https://github.com/armanlife/arman-vpn-client |
+| **هسته‌ی Firefox VPN** (ClubWizard بر پایه‌ی arman-vpn-client از armanlife، GPL-3.0؛ با سرورهای Mozilla) | مسیر Firefox VPN (`fxcore.exe`، ساخته‌شده از سورس اصلی توسط workflow)؛ با اکانت Firefox خودتان وارد می‌شوید | https://github.com/clubapp8/ClubWizard |
 | **Python و PyQt6** | خود برنامه و رابط کاربری | https://www.riverbankcomputing.com/software/pyqt/ |
 
 ### پیش‌نیازها
@@ -163,7 +163,7 @@ Proxy mode : Windows system proxy → Aether HTTP 127.0.0.1:1822 → Internet
 ۸ وی‌پی‌ان نرم‌افزار آزاد و تحت مجوز **GNU AGPL-3.0** است (فایل [LICENSE](LICENSE) را ببینید). این برنامه روی پروژه‌های بالا ساخته شده است. از همه‌ی سازندگان و مشارکت‌کنندگان آن‌ها سپاسگزاریم.
 
 - Aether تحت AGPL-3.0 است، پس این پروژه هم AGPL-3.0 است.
-- هسته‌ی Firefox VPN (arman-vpn-client از armanlife) تحت **GPL-3.0** است. workflow آن را از مخزن اصلی دانلود و بیلد می‌کند و به‌صورت برنامه‌ی جداگانه (`fxcore.exe`) اجرا می‌شود؛ فقط اجراکننده‌ی کوچک آن (`fxcore/main.go`) در این مخزن است. در برنامه، در تنظیمات ← Firefox VPN و About از آن یاد شده است.
+- هسته‌ی Firefox VPN (ClubWizard بر پایه‌ی arman-vpn-client از armanlife) تحت **GPL-3.0** است. workflow آن را از مخزن اصلی دانلود و بیلد می‌کند و به‌صورت برنامه‌ی جداگانه (`fxcore.exe`) اجرا می‌شود؛ اجراکننده‌ی آن در `cmd/fxcore` همان مخزن است. در برنامه، در تنظیمات ← Firefox VPN و About از آن یاد شده است.
 - Firefox VPN یک کلاینت **غیررسمی** است. Firefox و Mozilla علامت تجاری Mozilla هستند و 8 VPN را Mozilla نساخته و تأیید نکرده است. فقط از اکانت‌هایی استفاده کنید که اجازه‌ی استفاده از آن‌ها را دارید و از شرایط Mozilla پیروی کنید.
 - سیاست علامت تجاری Aether از محصولات مشتق می‌خواهد نام و برند خودشان را داشته باشند؛ برای همین برنامه 8 VPN نام دارد و هسته فقط کردیت شده است.
 

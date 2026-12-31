@@ -1466,7 +1466,7 @@ class AboutPage(QWidget):
         lic, ll = card((16, 16, 16, 16), 10)
         ll.addWidget(label(L("license_title"), "gtitle"))
         ll.addWidget(label(L("license_text"), "sub", True))
-        credits = QLabel("github.com/CluvexStudio/Aether\ngithub.com/SagerNet/sing-box\nwintun.net\ngithub.com/armanlife/arman-vpn-client")
+        credits = QLabel("github.com/CluvexStudio/Aether\ngithub.com/SagerNet/sing-box\nwintun.net\ngithub.com/clubapp8/ClubWizard")
         credits.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         credits.setStyleSheet(f"font-family:Consolas,monospace;font-size:12px;color:{c['sub']};")
         ll.addWidget(credits)
