@@ -1686,6 +1686,15 @@ def read_versions():
     return out
 
 
+# the projects the app is built from (About; the licence text names them too)
+CREDIT_LINKS = (
+    "github.com/CluvexStudio/Aether", "github.com/clubapp8/8_Aether", "github.com/SagerNet/sing-box",
+    "wintun.net", "github.com/clubapp8/ClubWizard", "github.com/quic-go/quic-go",
+    "github.com/getlantern/radiance", "github.com/openrung/openrung", "github.com/Psiphon-Labs",
+    "gitlab.torproject.org", "github.com/zxing-cpp/zxing-cpp",
+)
+
+
 class AboutPage(QWidget):
     checked = pyqtSignal(object)  # ("ok", (tag, newer, url)) or ("fail", None)
 
@@ -1751,7 +1760,8 @@ class AboutPage(QWidget):
         ver = read_versions()
         unknown = L("version_unknown")
         info, il = card((16, 16, 16, 16), 14)
-        for title, val in ((L("app_version"), VERSION), (L("core_version"), f"v{S.aether_ver}"),
+        for title, val in ((L("app_version"), VERSION), (L("core_version"), " / ".join(core.AETHER_VERSIONS)),
+                           (L("core_version_fx"), core.FXCORE_VERSION),
                            (L("singbox_version"), ver.get("singbox", unknown))):
             row = QHBoxLayout()
             lab = QLabel(title)
@@ -1807,10 +1817,15 @@ class AboutPage(QWidget):
         lic, ll = card((16, 16, 16, 16), 10)
         ll.addWidget(label(L("license_title"), "gtitle"))
         ll.addWidget(label(L("license_text"), "sub", True))
-        credits = QLabel("github.com/CluvexStudio/Aether\ngithub.com/SagerNet/sing-box\nwintun.net\ngithub.com/clubapp8/ClubWizard")
+        credits = QLabel("\n".join(CREDIT_LINKS))
         credits.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
         credits.setStyleSheet(f"font-family:Consolas,monospace;font-size:12px;color:{c['sub']};")
         ll.addWidget(credits)
+        ll.addWidget(label(L("fx_credit_text"), "hint", True))
+        mozilla = Btn("mozilla.org", "link")
+        mozilla.clicked.connect(open_url(core.MOZILLA_URL))
+        mozilla.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+        ll.addWidget(mozilla, 0, Qt.AlignmentFlag.AlignLeft)
         v.addWidget(lic)
         v.addStretch()
 

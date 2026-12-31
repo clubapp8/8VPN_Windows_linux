@@ -39,6 +39,8 @@ VERSION = "8.11"
 AETHER_250, AETHER_288 = "2.5.0", "2.8.8"
 AETHER_VERSIONS = (AETHER_250, AETHER_288)
 TELEGRAM = "https://t.me/Clubapp8"
+FXCORE_VERSION = "1.0.22"   # the same as FXCORE_VERSION of the workflows (shown on About)
+MOZILLA_URL = "https://www.mozilla.org/"
 
 IS_WIN = sys.platform == "win32"
 IS_LINUX = sys.platform.startswith("linux")

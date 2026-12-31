@@ -547,6 +547,7 @@ jobs:
           python tools/test_share.py
           python tools/test_app_backup.py
           python tools/test_app_backup_ui.py
+          python tools/test_about.py
 
       - name: Build folder version
         run: |
