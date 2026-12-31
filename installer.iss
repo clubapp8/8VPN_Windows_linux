@@ -44,6 +44,7 @@ Filename: "taskkill"; Parameters: "/F /IM aether.exe"; Flags: runhidden; RunOnce
 Filename: "taskkill"; Parameters: "/F /IM aether250.exe"; Flags: runhidden; RunOnceId: "KillAether250"
 Filename: "taskkill"; Parameters: "/F /IM warpcore.exe"; Flags: runhidden; RunOnceId: "KillWarpcore"
 Filename: "taskkill"; Parameters: "/F /IM orcore.exe"; Flags: runhidden; RunOnceId: "KillOrcore"
+Filename: "taskkill"; Parameters: "/F /IM lancore.exe"; Flags: runhidden; RunOnceId: "KillLancore"
 Filename: "taskkill"; Parameters: "/F /IM sing-box.exe"; Flags: runhidden; RunOnceId: "KillSingbox"
 Filename: "taskkill"; Parameters: "/F /IM fxcore.exe"; Flags: runhidden; RunOnceId: "KillFxcore"
 Filename: "taskkill"; Parameters: "/F /IM 8VPN.exe"; Flags: runhidden; RunOnceId: "KillApp"

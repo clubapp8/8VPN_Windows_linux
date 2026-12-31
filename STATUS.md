@@ -13,8 +13,8 @@
 - [x] 11 (کد و تست منطق روی لینوکس با جایگزین Qt و orcore ساختگی؛ رابط واقعی Qt، هسته‌ی واقعی و ویندوز **تست‌نشده**)
 - [x] 12 (کد و تست پایتون و رندر offscreen روی لینوکس با orcore ساختگی؛ با هسته و broker واقعی و ویندوز **تست‌نشده**)
 - [x] 13 (workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
-- [ ] 14  ← **بخش بعدی**
-- [ ] 15
+- [x] 14 (کد و تست پایتون روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
+- [ ] 15  ← **بخش بعدی**
 - [ ] 16
 - [ ] 17
 - [ ] 18
@@ -91,3 +91,11 @@
 - بخش 13: job ‏lancore در هر دو workflow (CGO با gcc/g++، MinGW روی ویندوز، استاتیک)، خروجی core/lancore(.exe). job ‏continue-on-error است: اگر خطا دهد برنامه بدون Lantern ساخته و منتشر می‌شود؛ رنگ سبز کل run یعنی lancore ساخته شده نیست، خود job را ببین.
 - بخش 13: بیلد در محیط Claude ممکن نبود (ماژول‌های Go بسته بود).
 - برای بخش 14: lancore را به CORE_PROCS و HELPER_PROCS در core.py و به taskkill در installer.iss اضافه کن. توقف با SIGTERM؛ روی ویندوز فقط kill (اثرش روی data-dir بررسی شود). lancore/README.md دستورها و خروجی JSON را دارد.
+- بخش 14: به درخواست کاربر قبل از تأیید بیلد بخش 13 انجام شد.
+- بخش 14: engine_lantern.py؛ route ‏lantern در core.py؛ تب Lantern دیده می‌شود. سرور خودکار است؛ سرور ذخیره‌شده‌ی خراب یک بار با خودکار جایگزین می‌شود.
+- بخش 14: تنظیم‌های lantern_server / lantern_smart / lantern_ad_block / lantern_skip_direct در core.py هستند ولی رابط ندارند (بخش 15).
+- بخش 14: timezone فقط روی لینوکس فرستاده می‌شود (ویندوز نام IANA ندارد).
+- بخش 14: توقف روی ویندوز با kill است (SIGTERM نیست)؛ اثرش روی data-dir تست شود.
+- بخش 14: مثل openrung، در حالت VPN هسته بعد از TUN ری‌استارت نمی‌شود. چون پچ lancore مقدار auto_detect_interface را خاموش می‌کند، حلقه نزدن، DNS سیستم و اتصال‌های قبل از TUN روی ویندوز و لینوکس باید تست شود.
+- برای بخش 15: LanternCore در engine_lantern.py لوکیشن‌ها، سرور فعلی و datacap را در حافظه نگه می‌دارد (ذخیره روی دیسک ندارد)؛ send("select", tag=…) و send("locations") آماده است. «lancore locations/quota/account» نباید همزمان با connect روی همان data-dir اجرا شود. Clear cache پوشه‌ی lantern را پاک نمی‌کند (حساب آنجاست).
+- تست جدید: tools/test_lantern.py

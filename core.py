@@ -26,6 +26,7 @@ from collections import deque
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import engine_lantern
 import engine_openrung
 import engine_warp
 
@@ -90,6 +91,7 @@ AETHER250_EXE = os.path.join(CORE_DIR, "aether250" + EXE)
 FXCORE_EXE = os.path.join(CORE_DIR, "fxcore" + EXE)
 WARPCORE_EXE = os.path.join(CORE_DIR, "warpcore" + EXE)
 ORCORE_EXE = os.path.join(CORE_DIR, "orcore" + EXE)
+LANCORE_EXE = os.path.join(CORE_DIR, "lancore" + EXE)
 FX_DATA_DIR = os.path.join(DATA_DIR, "firefox")      # fxcore data folder: %APPDATA%\\8VPN\\firefox (Windows), ~/.config/8VPN/firefox (Linux)
 SINGBOX_EXE = os.path.join(CORE_DIR, "sing-box" + EXE)
 WINTUN_DLL = os.path.join(CORE_DIR, "wintun.dll")
@@ -116,6 +118,8 @@ DEFAULTS = {
     # OpenRung: chosen exit (both empty = automatic; a relay keeps its country for the fallback) and settings
     "or_country": "", "or_relay": "", "or_broker": "", "or_prefer_ipv4": False,
     "or_refresh_hours": engine_openrung.DEFAULT_REFRESH_HOURS,
+    # Lantern: chosen server tag ("" = automatic), smart routing, ad blocking, and (smart only) skip-direct
+    "lantern_server": "", "lantern_smart": False, "lantern_ad_block": False, "lantern_skip_direct": False,
     "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
     "protocol": "masque",        # wg | masque | gool | gool_classic | mim
@@ -221,6 +225,8 @@ ROUTES = {r.name: r for r in (
     # OpenRung volunteer relays (orcore + its own sing-box). "aether_openrung" = Aether feeds orcore (-upstream).
     Route("openrung", "openrung", 0, 0, 1, 0, "OpenRung"),
     Route("aether_openrung", "aether", 0, 0, 0, 0, "Aether → OpenRung"),
+    # Lantern (lancore, with its own built-in sing-box): never chained.
+    Route("lantern", "lantern", 0, 0, 1, 0, "Lantern"),
 )}
 
 
@@ -240,6 +246,19 @@ def exit_port(s) -> int:
 
 def uses_firefox(s) -> bool:
     return route_of(s).uses_firefox == 1
+
+
+def uses_lantern(s) -> bool:
+    return route_of(s).name == "lantern"
+
+
+def mixed_port(s) -> bool:
+    """orcore and lancore: one loopback port that serves SOCKS5 and HTTP; other devices use "share all"."""
+    return uses_openrung(s) or uses_lantern(s)
+
+
+def lantern_dir() -> str:
+    return os.path.join(DATA_DIR, "lantern")
 
 
 def openrung_dir() -> str:
@@ -398,6 +417,7 @@ class Settings:
         d["or_country"] = engine_openrung.clean_country(d["or_country"])
         d["or_relay"] = engine_openrung.clean_relay(d["or_relay"])
         d["or_broker"] = d["or_broker"].strip() if engine_openrung.valid_broker(d["or_broker"]) else ""
+        d["lantern_server"] = engine_lantern.clean_server(d["lantern_server"])
         if d["or_refresh_hours"] not in engine_openrung.REFRESH_HOURS:
             d["or_refresh_hours"] = engine_openrung.DEFAULT_REFRESH_HOURS
         if not (1024 <= d["http_port"] <= 65535) or d["http_port"] in (d["socks_port"], TOR_PORT, PSIPHON_PORT):
@@ -489,7 +509,7 @@ def split_args(v: str):
 
 
 def socks_bind(s) -> str:
-    if uses_openrung(s):   # orcore listens on loopback only; other devices use "share all"
+    if mixed_port(s):   # orcore / lancore listen on loopback only; other devices use "share all"
         return "127.0.0.1"
     return clean_host(s.socks_host) if s.socks_share else "127.0.0.1"
 
@@ -503,7 +523,7 @@ def http_on(s) -> bool:
     switches), and always in Proxy mode with the system proxy."""
     if uses_firefox(s):   # fxcore has no HTTP listener (Android: !usesFirefox); the exit is SOCKS5 only
         return False
-    if uses_openrung(s):  # its one port already serves SOCKS5 and HTTP
+    if mixed_port(s):  # its one port already serves SOCKS5 and HTTP
         return False
     return bool(s.http_enabled or s.http_share or (s.mode == "proxy" and s.system_proxy))
 
@@ -720,7 +740,7 @@ def share_entries(s):
         for n, ip in hosts(s.share_all_host):
             if ip != "127.0.0.1":
                 rows.append(("all", n, f"{ip}:{s.share_all_port}"))
-    if uses_openrung(s):   # one loopback port for both; only "share all" reaches other devices
+    if mixed_port(s):   # one loopback port for both; only "share all" reaches other devices
         return rows + [(k, "local", f"127.0.0.1:{exitp}") for k in ("socks", "http")]
     socks_local_ok = (not s.socks_share) or clean_host(s.socks_host) == "0.0.0.0"
     http_local_ok = http_on(s) and ((not s.http_share) or clean_host(s.http_host) == "0.0.0.0")
@@ -826,8 +846,8 @@ def free_port(port: int, log=print) -> bool:
     return False
 
 
-CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
-HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
+CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "lancore", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
+HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "orcore", "lancore", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
 
 
 def _is_core_proc(p, want) -> bool:
@@ -2329,6 +2349,7 @@ class Controller(QObject):
         self._aether = None
         self._fx = None                  # FirefoxCore of this session (routes firefox / aether_firefox)
         self._or = None                  # OpenRungCore of this session (routes openrung / aether_openrung)
+        self._lantern = None             # LanternCore of this session (route lantern)
         self._fx_chained = False         # route firefox: Mozilla was not reachable directly, Aether feeds fxcore now
         self._singbox = None
         self._sb_started = False
@@ -2575,10 +2596,12 @@ class Controller(QObject):
                 raise Fatal("core_missing")
             if not os.path.isfile(engine_warp.config_path(DATA_DIR)):
                 raise Fatal("warp_err_no_identity")
-        elif route_of(s).name != "openrung":
+        elif route_of(s).name not in ("openrung", "lantern"):
             exe = AETHER250_EXE if route_of(s).name == "warp" else aether_exe(s)
             if not os.path.exists(exe) and (not fx_route or route_of(s).name == "aether_firefox"):
                 raise Fatal("core_missing")
+        if uses_lantern(s) and not os.path.exists(LANCORE_EXE):
+            raise Fatal("lantern_err_missing")
         if uses_openrung(s) and not (os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE)):
             raise Fatal("core_missing")
         if fx_route:
@@ -2625,7 +2648,7 @@ class Controller(QObject):
                 addr = f"socks={local_of(socks_bind(s))}:{s.socks_port}"   # WinINET SOCKS form; fxcore is SOCKS5 only
             else:
                 addr = f"{local_of(http_bind(s))}:{s.http_port}"
-            if uses_openrung(s):
+            if mixed_port(s):
                 addr = f"127.0.0.1:{s.socks_port}"   # the mixed port speaks HTTP too
             set_system_proxy(addr)
             self._proxy_on = True
@@ -2640,6 +2663,10 @@ class Controller(QObject):
         r = route_of(s)
         if uses_openrung(s) and (s.socks_share or s.http_share):
             self._log('OpenRung: SOCKS/HTTP sharing is not available, use "share all"')
+        if uses_lantern(s):
+            if s.socks_share or s.http_share:
+                self._log('Lantern: SOCKS/HTTP sharing is not available, use "share all"')
+            return self._launch_lantern(s)
         if r.name == "openrung":
             return self._launch_openrung(s)
         if r.name == "aether_openrung":
@@ -2708,6 +2735,42 @@ class Controller(QObject):
             return False
         self._log("Aether is up, starting Firefox VPN behind it")
         return self._launch_firefox(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
+
+    def _launch_lantern(self, s) -> bool:
+        """lancore on the app's SOCKS port. A saved server that does not connect is replaced once by the automatic
+        one for this session; the choice itself is kept (TunnelService.startLantern)."""
+        if self._run_lantern(s, s.lantern_server):
+            return True
+        if not s.lantern_server or self._stop.is_set():
+            return False
+        self._log("Lantern: the saved server did not connect, trying automatic")
+        return self._run_lantern(s, "")
+
+    def _run_lantern(self, s, server: str) -> bool:
+        """One lancore run; it is up once it reports "connected"."""
+        self._stop_lantern()
+        core = engine_lantern.LanternCore(LANCORE_EXE, lantern_dir(), self._log,
+                                          env=child_env(), creationflags=NO_WINDOW)
+        try:
+            core.start(s.socks_port, server=server, smart=s.lantern_smart, ad_block=s.lantern_ad_block,
+                       skip_direct=s.lantern_skip_direct)
+        except OSError as e:
+            self._log(f"Could not start the Lantern core: {e}")
+            return False
+        self._lantern = core
+        t0 = time.time()
+        while not self._stop.is_set() and time.time() - t0 < engine_lantern.CONNECT_LIMIT:
+            if not core.alive or core.failure is not None:
+                return False
+            if core.ready and port_open(s.socks_port):
+                return True
+            self._sleep(0.3)
+        return False
+
+    def _stop_lantern(self):
+        c, self._lantern = self._lantern, None
+        if c is not None:
+            c.stop()
 
     def _launch_chained_openrung(self, s, fresh: bool) -> bool:
         """Aether first, on its own loopback port; orcore then reaches the broker and the relays through it
@@ -2904,6 +2967,7 @@ class Controller(QObject):
                 self._kill(p)
             self._stop_fx()
             self._stop_or()
+            self._stop_lantern()
             kill_leftovers(lambda m: None, HELPER_PROCS)
             ports = {s.socks_port, exit_port(s)} | inner_ports(s)
             for _ in range(20):
@@ -3184,7 +3248,9 @@ class Controller(QObject):
         r = route_of(s)
         fx_used = r.uses_firefox == 1
         # Aether runs: on its own routes, and under fxcore (aether_firefox, or firefox after the fallback).
-        aether_used = ((not fx_used) or r.name == "aether_firefox" or self._fx_chained) and r.name != "openrung"
+        aether_used = ((not fx_used) or r.name == "aether_firefox" or self._fx_chained) and r.name not in ("openrung", "lantern")
+        if uses_lantern(s) and (self._lantern is None or not self._lantern.alive):
+            return "r_core"
         if uses_openrung(s) and (self._or is None or not self._or.alive):
             return "r_core"
         if fx_used and (self._fx is None or not self._fx.alive):
@@ -3210,7 +3276,7 @@ class Controller(QObject):
         limit = max(s.ping_limit(), 4) if slow else s.ping_limit()
         every = max(s.ping_every(), 5) if slow else s.ping_every()
         alive_window = 15.0 if slow else 0.0
-        if uses_openrung(s):   # it moves to another relay by itself: be patient (TunnelService: selfHealing)
+        if mixed_port(s):   # it moves to another relay or server by itself: be patient (TunnelService: selfHealing)
             timeout, every, alive_window = 12, max(every, 10), 20.0
         fails = 0
         xp = exit_port(s)
@@ -3261,10 +3327,14 @@ class Controller(QObject):
         with self._td_lock:
             # TUN first (removes the routes), then the core, then the system proxy.
             had = False
-            for attr in ("_singbox", "_or", "_aether"):
+            for attr in ("_singbox", "_lantern", "_or", "_aether"):
                 if attr == "_or":   # before Aether, which carries it; it needs its own stop (see engine_openrung)
                     had = had or self._or is not None
                     self._stop_or()
+                    continue
+                if attr == "_lantern":
+                    had = had or self._lantern is not None
+                    self._stop_lantern()
                     continue
                 p = getattr(self, attr)
                 setattr(self, attr, None)

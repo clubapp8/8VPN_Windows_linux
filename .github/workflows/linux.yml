@@ -534,6 +534,7 @@ jobs:
           python tools/test_warp_ui.py
           python tools/test_openrung.py
           python tools/test_openrung_ui.py
+          python tools/test_lantern.py
 
       - name: Build folder version
         run: |

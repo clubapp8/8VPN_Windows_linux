@@ -904,6 +904,8 @@ class HomePage(QWidget):
             add(field(L("psiphon_mode"), Chips([("auto", L("auto")), ("cdn", "CDN")], S.psiphon_mode, lambda x: self.put(psiphon_mode=x))))
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
+        elif r.family == "lantern":
+            add(label(L("lantern_hint"), "hint", True))   # one route only; server choice comes later
         elif r.family == "openrung":
             ui_openrung.location_fields(add, self.win, self.put, self.idle)   # one route only
             add(label(L("or_hint"), "hint", True))
