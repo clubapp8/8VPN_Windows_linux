@@ -42,7 +42,6 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('build-{0}', github.run_number) }}
-          target_commitish: ${{ github.sha }}
           draft: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           body_path: RELEASE_NOTES.md
           fail_on_unmatched_files: true

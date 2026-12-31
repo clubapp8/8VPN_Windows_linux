@@ -623,6 +623,7 @@ class Btn(QPushButton):
     def __init__(self, text="", variant="chip", on=False, icon=None, danger=False):
         super().__init__(text)
         self.variant, self._on, self.icon_kind, self.danger = variant, on, icon, danger
+        self.below = ""
         self.setObjectName(variant)
         self.setProperty("on", "true" if on else "false")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -704,7 +705,17 @@ class Btn(QPushButton):
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(alpha(c["primary"], 0.10))
                 p.drawRoundedRect(r, 12, 12)
-            self._paint_content(p, QColor(c["onp"] if self._on else c["sub"]), None, 0, 0)
+            color = QColor(c["onp"] if self._on else c["sub"])
+            if self.below:
+                f = self._font()
+                p.setFont(f)
+                p.setPen(color)
+                p.drawText(QRectF(0, 3, self.width(), 19), Qt.AlignmentFlag.AlignCenter, self.text())
+                f.setPixelSize(10)
+                p.setFont(f)
+                p.drawText(QRectF(0, 21, self.width(), 15), Qt.AlignmentFlag.AlignCenter, self.below)
+            else:
+                self._paint_content(p, color, None, 0, 0)
             p.end()
             return
         if v == "tonal":
@@ -775,8 +786,9 @@ class Segmented(Card):
             if it.widget():
                 it.widget().deleteLater()
         self.btns = {}
-        for val, text in items:
+        for val, text, *below in items:
             b = Btn(text, "seg", val == current)
+            b.below = below[0] if below else ""   # small second line (the Aether version under its tab)
             b.setEnabled(enabled)
             b.clicked.connect(lambda _=False, v=val: self._on(v))
             self._h.addWidget(b, 1)

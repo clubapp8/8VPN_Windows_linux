@@ -543,6 +543,35 @@ class SniEditor(QWidget):
         self.show_info()
 
 
+# Core tabs of the home screen, in the Android order (two rows). A core that has no route in core.ROUTES yet
+# is hidden, so each one appears by itself once it is added.
+HOME_TABS = (("aether", "psiphon", "tor", "warp"), ("firefox", "openrung", "lantern", "v2ray"))
+FAMILY_ROUTE = {"aether": "aether", "psiphon": "psiphon_only", "tor": "tor_only", "firefox": "firefox",
+                "warp": "warp", "openrung": "openrung", "lantern": "lantern", "v2ray": "v2ray"}
+
+
+def home_tab_rows():
+    built = {r.family for r in core.ROUTES.values()}
+    rows = [[f for f in row if f in built] for row in HOME_TABS]
+    return [row for row in rows if row]
+
+
+class HomeTabs(QWidget):
+    def __init__(self, on_pick):
+        super().__init__()
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(6)
+        self.rows = [Segmented(on_pick) for _ in home_tab_rows()]
+        for row in self.rows:
+            v.addWidget(row)
+
+    def set_items(self, current, enabled, aether_version):
+        for bar, families in zip(self.rows, home_tab_rows()):
+            bar.set_items([(f, L("core_" + f), f"v{aether_version}" if f == "aether" else "") for f in families],
+                          current, enabled)
+
+
 class HomePage(QWidget):
     pinged = pyqtSignal(object)
 
@@ -652,7 +681,7 @@ class HomePage(QWidget):
         v.addWidget(self.actions)
 
         # connection setup card: mode, core family, collapsible options
-        self.seg_fam = Segmented(self.set_family)
+        self.seg_fam = HomeTabs(self.set_family)
         self.setup, sv = card((12, 12, 12, 12), 10)
         self.summary = SummaryRow(self.toggle_panel)
         self.hint = label("", "hint", True)
@@ -721,7 +750,7 @@ class HomePage(QWidget):
         for key, (lab, _) in self.st.items():
             lab.setText(L(key))
         fam = core.route_of(S).family
-        self.seg_fam.set_items([("aether", L("core_aether")), ("psiphon", L("core_psiphon")), ("tor", L("core_tor")), ("firefox", L("core_firefox"))], fam, self.idle)
+        self.seg_fam.set_items(fam, self.idle, core.cfg().aether_ver)
         self.build_panel()
         self.update_all()
 
@@ -924,7 +953,7 @@ class HomePage(QWidget):
 
     def set_family(self, fam):
         if core.route_of(S).family != fam:
-            self.put(route={"aether": "aether", "psiphon": "psiphon_only", "tor": "tor_only", "firefox": "firefox"}[fam])
+            self.put(route=FAMILY_ROUTE[fam])
 
     def toggle_panel(self):
         self._panel_open = not self._panel_open
