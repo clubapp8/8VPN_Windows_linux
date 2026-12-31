@@ -214,8 +214,66 @@ jobs:
           path: aether250-dist/
           if-no-files-found: error
 
+  # WARP core (MASQUE). warpcore/ is an unchanged copy of the Android app's warpcore/; the Go tests run on this OS.
+  # The app does not start it yet.
+  warpcore:
+    name: WARP core (windows-amd64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      # warpcore/ has no go.sum: resolve the modules here (gVisor is pinned in go.mod).
+      # sum.golang.org often answers 404 for a fresh gVisor revision, so that one module skips it.
+      - name: Resolve modules
+        working-directory: warpcore
+        env:
+          GONOSUMDB: gvisor.dev
+        run: |
+          for i in 1 2 3 4; do
+            go mod tidy && exit 0
+            echo "go mod tidy failed (attempt $i), retrying"
+            sleep $((i * 15))
+          done
+          exit 1
+
+      - name: Go tests
+        working-directory: warpcore
+        run: go test -count=1 ./...
+
+      - name: Build warpcore
+        working-directory: warpcore
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/warpcore-dist"
+          go build -trimpath -ldflags "-s -w -buildid=" -o "$GITHUB_WORKSPACE/warpcore-dist/warpcore.exe" .
+
+      - name: Check and fingerprint the binary
+        working-directory: warpcore-dist
+        run: |
+          test "$(head -c 2 warpcore.exe)" = "MZ" || { echo "warpcore.exe is not a Windows executable"; exit 1; }
+          sha256sum warpcore.exe | cut -d' ' -f1 > warpcore.exe.sha256
+          echo "$GITHUB_REPOSITORY@$GITHUB_SHA:warpcore" > warpcore.ref
+          ls -l; cat warpcore.exe.sha256 warpcore.ref
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: warpcore-windows-amd64
+          path: warpcore-dist/
+          if-no-files-found: error
+
   build:
-    needs: [fxcore, aether, aether250, aether-pt]
+    needs: [fxcore, aether, aether250, aether-pt, warpcore]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -270,6 +328,12 @@ jobs:
         with:
           name: aether250-windows-amd64
           path: aether250-dist
+
+      - name: Download warpcore
+        uses: actions/download-artifact@v5
+        with:
+          name: warpcore-windows-amd64
+          path: warpcore-dist
 
       - name: Download Psiphon and Lyrebird (built by the aether-pt job)
         uses: actions/download-artifact@v5

@@ -10,6 +10,7 @@ AETHER_FROM_RELEASE=1 falls back to the upstream CluvexStudio release zip named 
     core/aether.exe, core/pt/...   (Psiphon and Tor transports live in pt/)
     core/sing-box.exe
     core/fxcore.exe                (Firefox VPN core, built by the workflow's fxcore job)
+    core/warpcore.exe              (WARP core, built from ./warpcore by the workflow's warpcore job)
     core/wintun.dll
     core/versions.txt
 """
@@ -210,6 +211,34 @@ def place_aether250():
     return ref
 
 
+def place_warpcore():
+    """Copies the workflow-built warpcore to core/ (header and sha256 checked).
+    Set WARPCORE_OPTIONAL=1 to continue without it (local development only)."""
+    dist = os.environ.get("WARPCORE_DIST") or os.path.join(ROOT, "warpcore-dist")
+    exe = os.path.join(dist, "warpcore" + EXE)
+    if not os.path.isfile(exe):
+        if os.environ.get("WARPCORE_OPTIONAL") == "1":
+            return None
+        raise SystemExit(f"warpcore{EXE} not found at {exe} (built by the workflow's warpcore job)")
+    with open(exe, "rb") as f:
+        if not f.read(len(MAGIC)) == MAGIC:
+            raise SystemExit(f"{exe} is not a {KIND} executable")
+    got = sha256_of(exe)
+    if os.path.isfile(exe + ".sha256"):
+        with open(exe + ".sha256", encoding="utf-8") as f:
+            want = f.read().strip()
+        if got != want:
+            raise SystemExit(f"warpcore{EXE} sha256 mismatch: expected {want}, got {got}")
+    shutil.copy2(exe, os.path.join(CORE, "warpcore" + EXE))
+    ref_file = os.path.join(dist, "warpcore.ref")
+    ref = "unknown"
+    if os.path.isfile(ref_file):
+        with open(ref_file, encoding="utf-8") as f:
+            ref = f.read().strip()
+    print(f"warpcore{EXE} placed ({os.path.getsize(exe)} bytes, sha256 {got[:16]}..., {ref})")
+    return ref
+
+
 def main():
     shutil.rmtree(CORE, ignore_errors=True)
     shutil.rmtree(DL, ignore_errors=True)
@@ -246,11 +275,14 @@ def main():
             raise SystemExit("wintun.dll (amd64) not found")
         shutil.copy2(wt[0], os.path.join(CORE, "wintun.dll"))
     a250 = place_aether250()
+    warp = place_warpcore()
     fx = place_fxcore()
     with open(os.path.join(CORE, "versions.txt"), "w", encoding="utf-8") as f:
         f.write(f"aether={aether_label}\nsingbox={SINGBOX_VERSION}\n")
         if a250:
             f.write(f"aether250={a250}\n")
+        if warp:
+            f.write(f"warpcore={warp}\n")
         if not LINUX:
             f.write(f"wintun={WINTUN_VERSION}\n")
         if fx:
