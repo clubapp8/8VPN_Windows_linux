@@ -11,6 +11,7 @@ AETHER_FROM_RELEASE=1 falls back to the upstream CluvexStudio release zip named 
     core/sing-box.exe
     core/fxcore.exe                (Firefox VPN core, built by the workflow's fxcore job)
     core/warpcore.exe              (WARP core, built from ./warpcore by the workflow's warpcore job)
+    core/orcore.exe                (OpenRung core, built from ./orcore; it runs the same core/sing-box)
     core/wintun.dll
     core/versions.txt
 """
@@ -211,15 +212,15 @@ def place_aether250():
     return ref
 
 
-def place_warpcore():
-    """Copies the workflow-built warpcore to core/ (header and sha256 checked).
-    Set WARPCORE_OPTIONAL=1 to continue without it (local development only)."""
-    dist = os.environ.get("WARPCORE_DIST") or os.path.join(ROOT, "warpcore-dist")
-    exe = os.path.join(dist, "warpcore" + EXE)
+def place_built(name):
+    """Copies a workflow-built Go core (warpcore, orcore) to core/ (header and sha256 checked).
+    Set <NAME>_OPTIONAL=1 to continue without it (local development only)."""
+    dist = os.environ.get(f"{name.upper()}_DIST") or os.path.join(ROOT, f"{name}-dist")
+    exe = os.path.join(dist, name + EXE)
     if not os.path.isfile(exe):
-        if os.environ.get("WARPCORE_OPTIONAL") == "1":
+        if os.environ.get(f"{name.upper()}_OPTIONAL") == "1":
             return None
-        raise SystemExit(f"warpcore{EXE} not found at {exe} (built by the workflow's warpcore job)")
+        raise SystemExit(f"{name}{EXE} not found at {exe} (built by the workflow's {name} job)")
     with open(exe, "rb") as f:
         if not f.read(len(MAGIC)) == MAGIC:
             raise SystemExit(f"{exe} is not a {KIND} executable")
@@ -228,15 +229,32 @@ def place_warpcore():
         with open(exe + ".sha256", encoding="utf-8") as f:
             want = f.read().strip()
         if got != want:
-            raise SystemExit(f"warpcore{EXE} sha256 mismatch: expected {want}, got {got}")
-    shutil.copy2(exe, os.path.join(CORE, "warpcore" + EXE))
-    ref_file = os.path.join(dist, "warpcore.ref")
+            raise SystemExit(f"{name}{EXE} sha256 mismatch: expected {want}, got {got}")
+    shutil.copy2(exe, os.path.join(CORE, name + EXE))
+    ref_file = os.path.join(dist, f"{name}.ref")
     ref = "unknown"
     if os.path.isfile(ref_file):
         with open(ref_file, encoding="utf-8") as f:
             ref = f.read().strip()
-    print(f"warpcore{EXE} placed ({os.path.getsize(exe)} bytes, sha256 {got[:16]}..., {ref})")
+    print(f"{name}{EXE} placed ({os.path.getsize(exe)} bytes, sha256 {got[:16]}..., {ref})")
     return ref
+
+
+def fetch_singbox():
+    """Downloads the official sing-box release into the download folder and returns the program's path."""
+    os.makedirs(DL, exist_ok=True)
+    if LINUX:
+        base = f"https://github.com/SagerNet/sing-box/releases/download/v{SINGBOX_VERSION}/sing-box-{SINGBOX_VERSION}-linux-amd64"
+        get_first([base + ".tar.gz", base + "-glibc.tar.gz", base + "-musl.tar.gz"], os.path.join(DL, "singbox.tar.gz"))
+        extract_tar(os.path.join(DL, "singbox.tar.gz"), os.path.join(DL, "singbox"))
+    else:
+        get(f"https://github.com/SagerNet/sing-box/releases/download/v{SINGBOX_VERSION}/sing-box-{SINGBOX_VERSION}-windows-amd64.zip",
+            os.path.join(DL, "singbox.zip"))
+        unzip(os.path.join(DL, "singbox.zip"), os.path.join(DL, "singbox"))
+    exe = find(os.path.join(DL, "singbox"), "sing-box" + EXE)
+    if LINUX:
+        os.chmod(exe, 0o755)
+    return exe
 
 
 def main():
@@ -245,16 +263,10 @@ def main():
     os.makedirs(CORE)
     os.makedirs(DL)
 
-    if LINUX:
-        base = f"https://github.com/SagerNet/sing-box/releases/download/v{SINGBOX_VERSION}/sing-box-{SINGBOX_VERSION}-linux-amd64"
-        get_first([base + ".tar.gz", base + "-glibc.tar.gz", base + "-musl.tar.gz"], os.path.join(DL, "singbox.tar.gz"))
-        extract_tar(os.path.join(DL, "singbox.tar.gz"), os.path.join(DL, "singbox"))
-    else:
-        get(f"https://github.com/SagerNet/sing-box/releases/download/v{SINGBOX_VERSION}/sing-box-{SINGBOX_VERSION}-windows-amd64.zip",
-            os.path.join(DL, "singbox.zip"))
+    fetch_singbox()
+    if not LINUX:
         get(f"https://www.wintun.net/builds/wintun-{WINTUN_VERSION}.zip", os.path.join(DL, "wintun.zip"))
-        for n in ("singbox", "wintun"):
-            unzip(os.path.join(DL, n + ".zip"), os.path.join(DL, n))
+        unzip(os.path.join(DL, "wintun.zip"), os.path.join(DL, "wintun"))
 
     aether_label = place_aether()
     if aether_label is None:   # AETHER_FROM_RELEASE=1: upstream release zip (not the fork), Windows only
@@ -275,7 +287,8 @@ def main():
             raise SystemExit("wintun.dll (amd64) not found")
         shutil.copy2(wt[0], os.path.join(CORE, "wintun.dll"))
     a250 = place_aether250()
-    warp = place_warpcore()
+    warp = place_built("warpcore")
+    openrung = place_built("orcore")
     fx = place_fxcore()
     with open(os.path.join(CORE, "versions.txt"), "w", encoding="utf-8") as f:
         f.write(f"aether={aether_label}\nsingbox={SINGBOX_VERSION}\n")
@@ -283,6 +296,8 @@ def main():
             f.write(f"aether250={a250}\n")
         if warp:
             f.write(f"warpcore={warp}\n")
+        if openrung:
+            f.write(f"orcore={openrung}\n")
         if not LINUX:
             f.write(f"wintun={WINTUN_VERSION}\n")
         if fx:
@@ -305,4 +320,7 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--singbox-only" in sys.argv:
+        print(fetch_singbox())
+        sys.exit(0)
     sys.exit(main())

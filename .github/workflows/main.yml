@@ -272,8 +272,74 @@ jobs:
           path: warpcore-dist/
           if-no-files-found: error
 
+  # OpenRung core. orcore/ is an unchanged copy of the Android app's orcore/ (with its patched connectcore).
+  # It runs a separate sing-box: here the same official release the app already ships. The app does not start it yet.
+  orcore:
+    name: OpenRung core (windows-amd64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - name: Resolve modules
+        working-directory: orcore
+        run: |
+          for i in 1 2 3 4; do
+            go mod tidy && exit 0
+            echo "go mod tidy failed (attempt $i), retrying"
+            sleep $((i * 15))
+          done
+          exit 1
+
+      # connectcore/ is a module of its own, so ./... leaves it out.
+      - name: Go vet and tests
+        working-directory: orcore
+        run: |
+          go vet ./...
+          go test -count=1 ./...
+          go vet github.com/openrung/openrung/connectcore
+          go test -count=1 github.com/openrung/openrung/connectcore
+
+      - name: sing-box runs the orcore config
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_OS: windows
+        run: bash tools/check_orcore_singbox.sh
+
+      - name: Build orcore
+        working-directory: orcore
+        env:
+          CGO_ENABLED: "0"
+          GOOS: windows
+          GOARCH: amd64
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/orcore-dist"
+          go build -trimpath -buildvcs=false -ldflags "-s -w -buildid=" -o "$GITHUB_WORKSPACE/orcore-dist/orcore.exe" .
+
+      - name: Check and fingerprint the binary
+        working-directory: orcore-dist
+        run: |
+          test "$(head -c 2 orcore.exe)" = "MZ" || { echo "orcore.exe is not a Windows executable"; exit 1; }
+          ./orcore.exe 2>&1 | grep -q 'usage: orcore' || { echo "orcore does not start"; exit 1; }
+          sha256sum orcore.exe | cut -d' ' -f1 > orcore.exe.sha256
+          echo "$GITHUB_REPOSITORY@$GITHUB_SHA:orcore" > orcore.ref
+          ls -l; cat orcore.exe.sha256 orcore.ref
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: orcore-windows-amd64
+          path: orcore-dist/
+          if-no-files-found: error
+
   build:
-    needs: [fxcore, aether, aether250, aether-pt, warpcore]
+    needs: [fxcore, aether, aether250, aether-pt, warpcore, orcore]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -334,6 +400,12 @@ jobs:
         with:
           name: warpcore-windows-amd64
           path: warpcore-dist
+
+      - name: Download orcore
+        uses: actions/download-artifact@v5
+        with:
+          name: orcore-windows-amd64
+          path: orcore-dist
 
       - name: Download Psiphon and Lyrebird (built by the aether-pt job)
         uses: actions/download-artifact@v5
