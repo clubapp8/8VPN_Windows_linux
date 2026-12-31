@@ -11,7 +11,7 @@ core.IS_WIN = True
 core.port_open = lambda p: True
 core.kill_leftovers = lambda *a, **k: None
 core.identity_restore = lambda *a, **k: None
-core.os.path.exists = lambda p, _e=os.path.exists: True if str(p).endswith(".exe") or p in (core.AETHER_EXE, core.SINGBOX_EXE, core.FXCORE_EXE) else _e(p)
+core.os.path.exists = lambda p, _e=os.path.exists: True if str(p).endswith(".exe") or p in (core.AETHER_EXE, core.AETHER250_EXE, core.SINGBOX_EXE, core.FXCORE_EXE) else _e(p)
 
 class FakeProc:
     def __init__(self): self.rc = None; self.returncode = None

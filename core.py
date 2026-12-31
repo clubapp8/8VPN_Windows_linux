@@ -30,7 +30,9 @@ from gateway import ShareGateway
 
 APP_NAME = "8VPN"
 VERSION = "8.11"
-AETHER_CORE_VERSION = "v2.8.8"   # the Aether core (clubapp8/8_Aether) shown in Settings and About
+# The two Aether cores (setting aether_ver): 2.5.0 (CluvexStudio/Aether) and 2.8.8 (clubapp8/8_Aether)
+AETHER_250, AETHER_288 = "2.5.0", "2.8.8"
+AETHER_VERSIONS = (AETHER_250, AETHER_288)
 TELEGRAM = "https://t.me/Clubapp8"
 
 IS_WIN = sys.platform == "win32"
@@ -103,6 +105,10 @@ DEFAULTS = {
     "language": "fa",
     "theme": "dark",
     "mode": "vpn",               # vpn | proxy
+    "aether_ver": "2.5.0",       # 2.5.0 | 2.8.8 (installs from before this setting keep 2.8.8)
+    "hv_mode": "off",            # --handshake-via (2.5.0, plain Aether route): off | psiphon
+    "hv_region": "DE",           # Psiphon country of the handshake helper
+    "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
     "protocol": "masque",        # wg | masque | gool | gool_classic | mim
     "psiphon_region": "",
@@ -160,7 +166,7 @@ DEFAULTS = {
     "fx_alert_percent": 90,      # alert when an account used this share of its data (0 = alerts off)
     "schema": 0,
 }
-SCHEMA = 7
+SCHEMA = 8
 
 PROTOCOLS = [
     ("wg", "WireGuard"),
@@ -265,6 +271,21 @@ def active_label(s=None) -> str:
             "psiphon_reverse": "Psiphon → MASQUE (HTTP/2)", "tor_reverse": "Tor → MASQUE (HTTP/2)"}.get(r.name, r.label)
 
 
+def clean_exit_loc(v: str) -> str:
+    """Normalised --exit-loc value ("!IR,RU" or "DE,NL"), "" when empty or unusable (Android ExitLoc.clean)."""
+    t = (v or "").replace(" ", "").upper()
+    return t if re.match(r"^!?[A-Z]{2}(,[A-Z]{2})*$", t) else ""
+
+
+def helper_possible(s) -> bool:
+    """--handshake-via needs Aether 2.5.0, the plain Aether route and an HTTP/3 hop (MASQUE, Gool, MiM)."""
+    return route_of(s).name == "aether" and s.aether_ver == AETHER_250 and s.protocol in ("masque", "gool", "mim")
+
+
+def helper_active(s) -> bool:
+    return helper_possible(s) and s.hv_mode != "off"
+
+
 class Settings:
     def __init__(self):
         self.d = dict(DEFAULTS)
@@ -274,6 +295,9 @@ class Settings:
             for k, v in saved.items():
                 if k in DEFAULTS and isinstance(v, type(DEFAULTS[k])):
                     self.d[k] = v
+            if "aether_ver" not in saved:
+                # an existing install: keep the core (and the WARP account) it has been using
+                self.d["aether_ver"] = AETHER_288
         except Exception:
             pass
         self._migrate()
@@ -288,7 +312,8 @@ class Settings:
           5: mixed stays the TUN stack (system TCP + gVisor UDP: the fastest one on Windows)
           6: Firefox VPN settings (fx_*) appear; nothing is reset, missing keys already hold their defaults
           7: the MASQUE server name (SNI) goes to auto on every install and update, whatever it was before
-             (custom or base); the custom list text is kept"""
+             (custom or base); the custom list text is kept
+          8: aether_ver appears; installs that already have a settings file stay on 2.8.8 (see __init__)"""
         d = self.d
         old = d.get("schema", 0)
         if old < SCHEMA:
@@ -325,6 +350,13 @@ class Settings:
         d = self.d
         if not (1024 <= d["socks_port"] <= 65535) or d["socks_port"] in (TOR_PORT, PSIPHON_PORT):
             d["socks_port"] = 1819
+        if d["aether_ver"] not in AETHER_VERSIONS:
+            d["aether_ver"] = DEFAULTS["aether_ver"]
+        if d["hv_mode"] not in ("off", "psiphon"):
+            d["hv_mode"] = "off"
+        cc = d["hv_region"].strip().upper()
+        d["hv_region"] = cc if len(cc) == 2 and cc.isalpha() else DEFAULTS["hv_region"]
+        d["exit_loc"] = clean_exit_loc(d["exit_loc"])
         if d["route"] not in ROUTES:
             d["route"] = "aether"
         if not (1024 <= d["http_port"] <= 65535) or d["http_port"] in (d["socks_port"], TOR_PORT, PSIPHON_PORT):
@@ -439,23 +471,30 @@ def local_of(bind: str) -> str:
 # ------------------------------------------------------------ WARP identity backup
 # The WARP identity (aether*.toml) is created through api.cloudflareclient.com, which filtering often resets.
 # Once one exists it is copied to a folder that "Clear cache" does not touch and restored when it is missing.
-def _aether_dir(): return os.path.join(DATA_DIR, "aether")
+# Each core version has its own folder, so one never reads files the other wrote. 2.8.8 keeps the folder
+# the app has always used ("aether"); 2.5.0 gets its own.
+def _aether_dir(ver): return os.path.join(DATA_DIR, "aether250" if ver == AETHER_250 else "aether")
+
+
+def aether_exe(s) -> str:
+    return AETHER250_EXE if s.aether_ver == AETHER_250 else AETHER_EXE
 
 
 def _clear_aether_sni_cache():
-    """Forgets what the core saved for the old network: the last working gateway and the server name
-    (SNI) that passed the test there (aether-lastconn*.toml and aether-sni*.toml in the core folder), so the
+    """Forgets what the cores saved for the old network: the last working gateway and the server name
+    (SNI) that passed the test there (aether-lastconn*.toml and aether-sni*.toml in the core folders), so the
     next start scans and tests again instead of trusting a choice made on another network. The WARP
     identity, Psiphon and Tor data are not touched. The core never needs these files to exist."""
-    try:
-        for n in os.listdir(_aether_dir()):
-            if n.startswith("aether-lastconn") or n.startswith("aether-sni"):
-                try:
-                    os.remove(os.path.join(_aether_dir(), n))
-                except OSError:
-                    pass
-    except OSError:
-        pass
+    for ver in AETHER_VERSIONS:
+        try:
+            for n in os.listdir(_aether_dir(ver)):
+                if n.startswith("aether-lastconn") or n.startswith("aether-sni"):
+                    try:
+                        os.remove(os.path.join(_aether_dir(ver), n))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
 
 
 def clear_cache_if_new_network(log=None):
@@ -483,7 +522,7 @@ def clear_cache_if_new_network(log=None):
         pass
 
 
-def _identity_dir(): return os.path.join(DATA_DIR, "identity")
+def _identity_dir(ver): return os.path.join(DATA_DIR, "identity250" if ver == AETHER_250 else "identity")
 
 
 def _identity_files(folder):
@@ -493,36 +532,37 @@ def _identity_files(folder):
         return []
 
 
-def identity_missing() -> bool:
-    return not _identity_files(_aether_dir())
+def identity_missing(ver) -> bool:
+    return not _identity_files(_aether_dir(ver))
 
 
 def identity_backup(log=lambda m: None):
-    src, dst = _aether_dir(), _identity_dir()
-    names = _identity_files(src)
-    if not names:
-        return
-    try:
-        os.makedirs(dst, exist_ok=True)
-        for f in names:
-            a, b = os.path.join(src, f), os.path.join(dst, f)
-            if not os.path.exists(b) or os.path.getmtime(a) > os.path.getmtime(b):
-                shutil.copy2(a, b)
-    except OSError as e:
-        log(f"identity backup failed: {e}")
+    for ver in AETHER_VERSIONS:
+        src, dst = _aether_dir(ver), _identity_dir(ver)
+        names = _identity_files(src)
+        if not names:
+            continue
+        try:
+            os.makedirs(dst, exist_ok=True)
+            for f in names:
+                a, b = os.path.join(src, f), os.path.join(dst, f)
+                if not os.path.exists(b) or os.path.getmtime(a) > os.path.getmtime(b):
+                    shutil.copy2(a, b)
+        except OSError as e:
+            log(f"identity backup failed: {e}")
 
 
-def identity_restore(log=lambda m: None) -> bool:
+def identity_restore(ver, log=lambda m: None) -> bool:
     """Puts the saved identity back when the Aether folder has none (cache cleared, new folder)."""
-    if not identity_missing():
+    if not identity_missing(ver):
         return False
-    names = _identity_files(_identity_dir())
+    names = _identity_files(_identity_dir(ver))
     if not names:
         return False
     try:
-        os.makedirs(_aether_dir(), exist_ok=True)
+        os.makedirs(_aether_dir(ver), exist_ok=True)
         for f in names:
-            shutil.copy2(os.path.join(_identity_dir(), f), os.path.join(_aether_dir(), f))
+            shutil.copy2(os.path.join(_identity_dir(ver), f), os.path.join(_aether_dir(ver), f))
         log("restored the saved WARP identity (no new registration needed)")
         return True
     except OSError as e:
@@ -1353,26 +1393,33 @@ def _pt_bin(name):
     return p if os.path.exists(p) else None
 
 
-def psiphon_dir(slot: int = 0) -> str:
+def psiphon_dir(ver, slot: int = 0) -> str:
     """Psiphon data folder. A new slot is used when the old one is locked or broken."""
-    return os.path.join(DATA_DIR, "aether", "psiphon" if slot == 0 else f"psiphon-{slot}")
+    return os.path.join(_aether_dir(ver), "psiphon" if slot == 0 else f"psiphon-{slot}")
 
 
 def clean_psiphon_dirs(slot: int):
-    keep = os.path.basename(psiphon_dir(slot))
-    base = os.path.join(DATA_DIR, "aether")
-    try:
-        for n in os.listdir(base):
-            p = os.path.join(base, n)
-            if os.path.isdir(p) and (n == "psiphon" or n.startswith("psiphon-")) and n != keep:
-                shutil.rmtree(p, ignore_errors=True)
-    except OSError:
-        pass
+    keep = "psiphon" if slot == 0 else f"psiphon-{slot}"
+    for ver in AETHER_VERSIONS:
+        base = _aether_dir(ver)
+        try:
+            for n in os.listdir(base):
+                p = os.path.join(base, n)
+                if os.path.isdir(p) and (n == "psiphon" or n.startswith("psiphon-")) and n != keep:
+                    shutil.rmtree(p, ignore_errors=True)
+        except OSError:
+            pass
 
 
 def aether_args(s, fresh: bool, psi_slot: int = 0):
+    helper = helper_active(s)
+    if helper:   # the handshake helper needs HTTP/3 and IPv4 gateways
+        s = Eff(s)
+        s.over(carrier="h3", ip_version="4")
     r = route_of(s)
-    a = ["--config", os.path.join(DATA_DIR, "aether", "aether.toml"),
+    old = s.aether_ver == AETHER_250
+    home = _aether_dir(s.aether_ver)
+    a = ["--config", os.path.join(home, "aether.toml"),
          "--bind", f"{socks_bind(s)}:{s.socks_port}"]
     if http_on(s):
         a += ["--http-proxy", f"{http_bind(s)}:{s.http_port}"]
@@ -1411,12 +1458,15 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
         #   base   : always www.cloudflare.com
         #   custom : one name is sent as it is; several names replace the list that auto chooses from
         if proto in ("masque", "mim"):
+            # 2.5.0 has no --masque-sni-list and no "base" word: the name, or a comma list, goes to --masque-sni.
             if s.sni_mode == "base":
-                a += ["--masque-sni", "base"]
+                a += ["--masque-sni", "www.cloudflare.com" if old else "base"]
             elif s.sni_mode == "custom":
                 names = sni_names(s.sni_list)
                 if len(names) == 1:
                     a += ["--masque-sni", names[0]]
+                elif len(names) > 1 and old:
+                    a += ["--masque-sni", ",".join(names)]
                 elif len(names) > 1:
                     a += ["--masque-sni", "auto", "--masque-sni-list", ",".join(names)]
 
@@ -1427,6 +1477,10 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
         a.append("--no-quick-reconnect" if (fresh or not s.quick_reconnect) else "--quick-reconnect")
         if s.dns.strip():
             a += ["--dns", csv(s.dns)]
+
+    # Exit country filter, on the chained Aether routes only (on plain Aether it does nothing)
+    if r.family == "aether" and r.name != "aether" and clean_exit_loc(s.exit_loc):
+        a += ["--exit-loc", clean_exit_loc(s.exit_loc)]
 
     if s.route_block.strip():
         a += ["--route-block", csv(s.route_block)]
@@ -1439,14 +1493,14 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
         exe = _pt_bin("psiphon-tunnel-core" + EXE)
         if exe:
             a += ["--psiphon-bin", exe]
-        a += ["--psiphon-dir", psiphon_dir(psi_slot)]
+        a += ["--psiphon-dir", psiphon_dir(s.aether_ver, psi_slot)]
         if r.name != "psiphon_only":
             a += ["--psiphon-bind", f"{socks_bind(s)}:{PSIPHON_PORT}"]
         a += ["--psiphon-mode", s.psiphon_mode]
         if s.psiphon_region.strip():
             a += ["--psiphon-region", s.psiphon_region.strip().upper()]
     if r.tor:
-        a += ["--tor-dir", os.path.join(DATA_DIR, "aether", "tor")]
+        a += ["--tor-dir", os.path.join(home, "tor")]
         if r.name != "tor_only":
             a += ["--tor-bind", f"{socks_bind(s)}:{TOR_PORT}"]
         if s.tor_bridges == "always":
@@ -1458,13 +1512,19 @@ def aether_args(s, fresh: bool, psi_slot: int = 0):
             txt = tor_file_text(s.tor_custom_bridges)
             if txt:
                 try:
-                    os.makedirs(os.path.join(DATA_DIR, "aether"), exist_ok=True)
-                    f = os.path.join(DATA_DIR, "aether", "tor-bridges.txt")
+                    os.makedirs(home, exist_ok=True)
+                    f = os.path.join(home, "tor-bridges.txt")
                     with open(f, "w", encoding="utf-8") as fh:
                         fh.write(txt + "\n")
                     a += ["--tor-bridge-file", f]
                 except OSError:
                     pass
+    if helper:   # Aether runs Psiphon itself, only for the handshake
+        a += ["--handshake-via", s.hv_region]
+        exe = _pt_bin("psiphon-tunnel-core" + EXE)
+        if exe:
+            a += ["--psiphon-bin", exe]
+        a += ["--psiphon-dir", psiphon_dir(s.aether_ver, psi_slot)]
     if s.perf != "auto":
         a += ["--perf", s.perf]
     a += split_args(s.extra_args)
@@ -2310,7 +2370,7 @@ class Controller(QObject):
         self._fx_chained = False         # every session starts with the direct way (Android: fxChained = false)
         LOCAL["host"] = local_of(socks_bind(s))
         tries = s.tries()
-        if not route_of(s).no_warp and identity_missing() and not _identity_files(_identity_dir()):
+        if not route_of(s).no_warp and identity_missing(s.aether_ver) and not _identity_files(_identity_dir(s.aether_ver)):
             # First registration goes through api.cloudflareclient.com, which the network often resets:
             # give it more attempts before giving up.
             tries = max(tries, 8)
@@ -2388,7 +2448,8 @@ class Controller(QObject):
                     # QUIC (h3) is often cut by the network after a few seconds, so alternate between
                     # h3 and h2 on each drop to find one that stays up.
                     r = route_of(s)
-                    if r.family == "aether" and not r.no_warp and not r.uses_firefox and s.protocol in ("masque", "mim"):
+                    if r.family == "aether" and not r.no_warp and not r.uses_firefox and s.protocol in ("masque", "mim") \
+                            and not helper_active(s):
                         nxt = "h2" if s.carrier == "h3" else "h3"
                         self._log(f"Link dropped. Trying {nxt.upper()} on the next attempt")
                         s.over(carrier=nxt)
@@ -2398,7 +2459,7 @@ class Controller(QObject):
                 # the core could not be started / did not become ready
                 failures += 1
                 self.message.emit(f"r_start|{attempt}")
-                if route_of(s).psiphon and self._datastore_failed:
+                if (route_of(s).psiphon or helper_active(s)) and self._datastore_failed:
                     self._psi_slot += 1
                     self._log("Psiphon could not open its data folder: the next attempt uses a fresh one")
                 self._teardown()
@@ -2456,7 +2517,7 @@ class Controller(QObject):
         if not (IS_WIN or IS_LINUX):
             raise Fatal("windows_only")
         fx_route = uses_firefox(s)
-        if not os.path.exists(AETHER_EXE) and (not fx_route or route_of(s).name == "aether_firefox"):
+        if not os.path.exists(aether_exe(s)) and (not fx_route or route_of(s).name == "aether_firefox"):
             raise Fatal("core_missing")
         if fx_route:
             if not os.path.exists(FXCORE_EXE):
@@ -2518,7 +2579,7 @@ class Controller(QObject):
                 if self._launch_firefox(s):
                     # Mozilla answered, but on some networks the path is throttled after the handshake
                     # (connected, yet only a few KB/s). Check real throughput before saying Connected.
-                    if not (s.fx_fallback and os.path.exists(AETHER_EXE)) or self._fx_flows(s):
+                    if not (s.fx_fallback and os.path.exists(aether_exe(s))) or self._fx_flows(s):
                         return True
                     if self._stop.is_set():
                         return False
@@ -2528,7 +2589,7 @@ class Controller(QObject):
                 else:
                     if self._stop.is_set() or not s.fx_fallback:
                         return False
-                    if not os.path.exists(AETHER_EXE):
+                    if not os.path.exists(aether_exe(s)):
                         self._log("Firefox VPN: Aether is missing, so the fallback through Aether is not possible")
                         return False
                     self._log("Mozilla could not be reached directly: trying through Aether")
@@ -2565,7 +2626,7 @@ class Controller(QObject):
         """Aether first, on its own loopback port (AETHER_FX_PORT); fxcore then reaches Mozilla through it
         (-upstream; h3 becomes h2 in FirefoxCore.build_args). Port of startChained (TunnelService.kt)."""
         inner = Eff(s)
-        inner.over(route="aether", socks_port=AETHER_FX_PORT, socks_share=False, http_enabled=False,
+        inner.over(route="aether", hv_mode="off", socks_port=AETHER_FX_PORT, socks_share=False, http_enabled=False,
                    http_share=False, system_proxy=False)
         if not self._launch_aether(inner, fresh):
             return False
@@ -2577,22 +2638,24 @@ class Controller(QObject):
         carries data."""
         r = route_of(s)
         args = aether_args(s, fresh, self._psi_slot)
-        os.makedirs(os.path.join(DATA_DIR, "aether"), exist_ok=True)
+        home = _aether_dir(s.aether_ver)
+        os.makedirs(home, exist_ok=True)
         if not r.no_warp:
-            identity_restore(self._log)
-        if r.psiphon:
+            identity_restore(s.aether_ver, self._log)
+        helper = helper_active(s)
+        if r.psiphon or helper:
             clean_psiphon_dirs(self._psi_slot)  # a failed earlier slot may be broken or locked
         self._psiphon_ready = False
         self._socks_ready = False
         self._datastore_failed = False
-        self._log("exec: aether " + " ".join(args))
+        self._log(f"exec: aether {s.aether_ver} " + " ".join(args))
         self._aether = subprocess.Popen(
-            [AETHER_EXE] + args, cwd=os.path.join(DATA_DIR, "aether"),
+            [aether_exe(s)] + args, cwd=home,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=child_env())
         threading.Thread(target=self._pump, args=(self._aether, "aether"), daemon=True).start()
 
         # First route search may take long on a bad network (Tor most of all).
-        limit = 720 if r.tor else 420 if r.psiphon else 300
+        limit = 720 if r.tor else 420 if r.psiphon or helper else 300
         port = exit_port(s)
         t0 = time.time()
         opened = False
@@ -2609,7 +2672,7 @@ class Controller(QObject):
             # reports it is ready, otherwise Psiphon logs one "accept error: EOF" per probe.
             if not opened:
                 if (not r.psiphon or self._psiphon_ready or waited > 60) \
-                        and (r.name != "aether" or self._socks_ready or waited > 90) \
+                        and (r.name != "aether" or self._socks_ready or waited > (360 if helper else 90)) \
                         and port_open(port) and (port == s.socks_port or port_open(s.socks_port)):
                     opened = True
                     if r.slow:

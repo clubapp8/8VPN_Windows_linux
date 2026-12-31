@@ -7,9 +7,9 @@ import sys
 import threading
 import time
 
-from PyQt6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtCore import QLocale, QPoint, QRectF, QSize, Qt, QTimer, QUrl, pyqtSignal
 from PyQt6.QtGui import QAction, QColor, QDesktopServices, QFont, QIcon, QPainter, QPainterPath, QPen
-from PyQt6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
+from PyQt6.QtWidgets import (QListWidget, QListWidgetItem, QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu, QPlainTextEdit, QPushButton,
                              QScrollArea, QSizePolicy, QSpinBox, QStackedWidget, QSystemTrayIcon, QTextEdit, QVBoxLayout, QWidget)
 
 from fx_signin_ui import FxBridge
@@ -209,10 +209,103 @@ class RegionSheet(Sheet):
         self.accept()
 
 
+EXTRA_FA = {"IR": "ایران", "RU": "روسیه", "CN": "چین", "TR": "ترکیه", "AE": "امارات", "IQ": "عراق",
+            "AF": "افغانستان", "AM": "ارمنستان", "AZ": "آذربایجان", "GE": "گرجستان", "KZ": "قزاقستان",
+            "HK": "هنگ‌کنگ", "IL": "اسرائیل", "PK": "پاکستان"}
+
+
+def country_name(cc):
+    if cc in REGIONS:
+        return region_name(cc)
+    if rtl() and cc in EXTRA_FA:
+        return f"{EXTRA_FA[cc]}  ({cc})"
+    return f"{QLocale.territoryToString(QLocale.codeToTerritory(cc))}  ({cc})"
+
+
+def all_countries():
+    az = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    found = [a + b for a in az for b in az
+             if QLocale.codeToTerritory(a + b) != QLocale.Country.AnyTerritory]
+    return sorted(found, key=country_name)
+
+
+class ExitCountrySheet(Sheet):
+    """Countries of the exit filter, picked from a list (Android ExitCountryDialog)."""
+
+    def __init__(self, parent, picked, on_done):
+        super().__init__(parent, L("exit_filter_choose"), 380)
+        search = QLineEdit()
+        search.setPlaceholderText(L("search"))
+        self.v.addWidget(search)
+        self.list = QListWidget()
+        self.list.setFixedHeight(320)
+        for cc in sorted(all_countries(), key=lambda c: c not in picked):   # the picked ones first
+            it = QListWidgetItem(QIcon(flag_pixmap(cc, 24)), country_name(cc))
+            it.setData(Qt.ItemDataRole.UserRole, cc)
+            it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Checked if cc in picked else Qt.CheckState.Unchecked)
+            self.list.addItem(it)
+        self.v.addWidget(self.list)
+        search.textChanged.connect(self.filter)
+        h = QHBoxLayout()
+        h.addStretch()
+        h.addWidget(dialog_button(L("cancel"), self.reject))
+        h.addWidget(dialog_button(L("confirm"), lambda: (on_done(self.chosen()), self.accept())))
+        self.v.addLayout(h)
+
+    def filter(self, q):
+        q = q.strip().lower()
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            it.setHidden(bool(q) and q not in it.text().lower())
+
+    def chosen(self):
+        rows = (self.list.item(i) for i in range(self.list.count()))
+        return sorted(it.data(Qt.ItemDataRole.UserRole) for it in rows if it.checkState() == Qt.CheckState.Checked)
+
+
+def helper_fields(add, win, put, enabled=True):
+    """Handshake helper (--handshake-via): off or Psiphon, and the helper's country. put(**settings)."""
+    chips = Chips([("off", L("helper_off")), ("psiphon", "Psiphon")], S.hv_mode, lambda x: put(hv_mode=x), enabled)
+    add(field(L("helper_title"), chips))
+    if S.hv_mode == "off":
+        return
+
+    def pick():
+        RegionSheet(win, S.hv_region, lambda cc: put(hv_region=cc or core.DEFAULTS["hv_region"])).exec()
+
+    add(RegionRow(pick, enabled, S.hv_region))
+    add(label(L("helper_hint"), "hint", True))
+    add(label(L("helper_no_transport"), "hint", True))
+
+
+def exit_filter(add, win, put, enabled=True):
+    """Exit country filter (--exit-loc): a switch, block / allow-only, and the countries."""
+    value = S.exit_loc
+    on, block = bool(value), not value or value.startswith("!")
+    codes = [c for c in value.lstrip("!").split(",") if c]
+
+    def build(is_block, cc):
+        return (("!" if is_block else "") + ",".join(cc)) if cc else ""
+
+    row = SwitchRow(L("exit_filter_btn"), on, lambda v: put(exit_loc="!IR" if v else ""))
+    row.setEnabled(enabled)
+    add(row)
+    if not on:
+        return
+    add(Chips([(True, L("exit_filter_block")), (False, L("exit_filter_allow"))], block,
+              lambda x: put(exit_loc=build(x, codes)), enabled))
+    pick = Btn("  ".join(codes), "tonal")
+    pick.setEnabled(enabled)
+    pick.clicked.connect(lambda: ExitCountrySheet(win, codes, lambda cc: put(exit_loc=build(block, cc))).exec())
+    add(pick)
+    add(label(L("exit_filter_note"), "hint", True))
+
+
 class RegionRow(Btn):
     """Flag + country name + chevron, used on Home and in Settings (Android RegionButton)."""
 
-    def __init__(self, on_click, enabled=True):
+    def __init__(self, on_click, enabled=True, cc=None):
         super().__init__("", "row")
         self.setStyleSheet("QPushButton#row { padding: 0; }")
         self.setMinimumHeight(48)
@@ -221,7 +314,7 @@ class RegionRow(Btn):
         h = QHBoxLayout(self)
         h.setContentsMargins(14, 8, 14, 8)
         h.setSpacing(12)
-        cc = S.psiphon_region
+        cc = S.psiphon_region if cc is None else cc
         flag = QLabel()
         flag.setPixmap(flag_pixmap(cc, 30))
         text = QLabel(region_name(cc) if cc else L("region_auto"))
@@ -753,8 +846,12 @@ class HomePage(QWidget):
             add(route(("aether", "aether_psiphon", "aether_tor", "aether_firefox")))
             if r.name == "aether_psiphon":
                 add(field(L("region"), RegionRow(self.pick_region)))
+            if r.name in ("aether_psiphon", "aether_tor"):   # elsewhere --exit-loc is not sent
+                exit_filter(add, self.win, self.put, self.idle)
             add(field(L("protocol"), Chips(core.PROTOCOLS, S.protocol, lambda x: self.put(protocol=x))))
-            if S.protocol in ("masque", "mim"):
+            if core.helper_possible(S):
+                helper_fields(add, self.win, self.put, self.idle)
+            if S.protocol in ("masque", "mim") and not core.helper_active(S):
                 add(field(L("transport"), Chips([("h3", "HTTP/3 (QUIC)"), ("h2", "HTTP/2 (TCP)")], S.carrier, lambda x: self.put(carrier=x))))
         elif r.family == "psiphon":
             add(route(("psiphon_only", "psiphon_reverse")))
@@ -1150,9 +1247,16 @@ class SettingsPage(QWidget):
 
         elif sec == "core":
             g = new_card()
-            g.addWidget(label(f'{L("core_version")}: {core.AETHER_CORE_VERSION}', "hint", True))
+            chips(g, L("core_version"), "aether_ver", [(x, f"Aether {x}") for x in core.AETHER_VERSIONS])
+            g.addWidget(label(L("aether_ver_note"), "hint", True))
             chips(g, L("protocol"), "protocol", core.PROTOCOLS)
-            chips(g, L("transport"), "carrier", [("h3", "HTTP/3 (QUIC)"), ("h2", "HTTP/2 (TCP)")], False)
+            if core.helper_possible(S):
+                def put_core(**kw):
+                    for k, v in kw.items():
+                        self.put(k, v, True)
+                helper_fields(g.addWidget, self.win, put_core)
+            if not core.helper_active(S):
+                chips(g, L("transport"), "carrier", [("h3", "HTTP/3 (QUIC)"), ("h2", "HTTP/2 (TCP)")], False)
             if S.protocol in ("masque", "mim"):
                 chips(g, L("sni_mode"), "sni_mode", [("auto", L("sni_auto")), ("base", L("sni_base")), ("custom", L("sni_custom"))], False)
                 if S.sni_mode == "custom":
@@ -1250,7 +1354,7 @@ class SettingsPage(QWidget):
         """One tap: deletes the saved Aether / Psiphon / Tor / sing-box data (the settings stay)."""
         if self.ctl.phase != "idle":
             return
-        for sub in ("aether", "singbox"):
+        for sub in ("aether", "aether250", "singbox"):
             shutil.rmtree(os.path.join(core.DATA_DIR, sub), ignore_errors=True)
         for f in ("singbox.json",):
             try:
@@ -1410,7 +1514,7 @@ class AboutPage(QWidget):
         ver = read_versions()
         unknown = L("version_unknown")
         info, il = card((16, 16, 16, 16), 14)
-        for title, val in ((L("app_version"), VERSION), (L("core_version"), core.AETHER_CORE_VERSION),
+        for title, val in ((L("app_version"), VERSION), (L("core_version"), f"v{S.aether_ver}"),
                            (L("singbox_version"), ver.get("singbox", unknown))):
             row = QHBoxLayout()
             lab = QLabel(title)
