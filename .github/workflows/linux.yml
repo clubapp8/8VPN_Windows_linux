@@ -318,7 +318,8 @@ jobs:
         working-directory: orcore-dist
         run: |
           head -c 4 orcore | grep -q ELF || { echo "orcore is not a Linux executable"; exit 1; }
-          ./orcore 2>&1 | grep -q 'usage: orcore' || { echo "orcore does not start"; exit 1; }
+          usage=$(./orcore 2>&1 || true)
+          grep -q 'usage: orcore' <<<"$usage" || { echo "orcore does not start"; exit 1; }
           sha256sum orcore | cut -d' ' -f1 > orcore.sha256
           echo "$GITHUB_REPOSITORY@$GITHUB_SHA:orcore" > orcore.ref
           ls -l; cat orcore.sha256 orcore.ref
@@ -536,6 +537,7 @@ jobs:
           python tools/test_openrung_ui.py
           python tools/test_lantern.py
           python tools/test_lantern_ui.py
+          python tools/test_lantern_switch.py
 
       - name: Build folder version
         run: |
@@ -554,7 +556,8 @@ jobs:
         run: |
           ./core/sing-box version
           ./core/warpcore -h >/dev/null 2>&1
-          ./core/orcore 2>&1 | grep -q 'usage: orcore'
+          usage=$(./core/orcore 2>&1 || true)
+          grep -q 'usage: orcore' <<<"$usage"
           if [ -f core/lancore ]; then ./core/lancore version; fi
           ./core/fxcore -h 2>&1 | head -5 || true
 

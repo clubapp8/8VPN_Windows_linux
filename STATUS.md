@@ -15,8 +15,9 @@
 - [x] 13 (workflow نوشته شد؛ بیلد و تست Go **تست‌نشده**)
 - [x] 14 (کد و تست پایتون روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
 - [x] 15a (لوکیشن، نوار حجم، تنظیمات مسیریابی؛ کد و تست پایتون و رندر offscreen روی لینوکس با lancore ساختگی؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
-- [ ] 15b (حساب، هشدار تمام شدن حجم، دکمه‌های رفتن به مسیر دیگر، جابه‌جایی خودکار و برگشت)  ← **بخش بعدی**
-- [ ] 16
+- [x] 15b1 (حساب Lantern: ورود/خروج، محدودیت دستگاه، ریست حساب ناشناس؛ کد و تست با PyQt6 offscreen روی لینوکس و lancore ساختگی؛ با هسته‌ی واقعی و ویندوز **تست‌نشده**)
+- [x] 15b2 (هشدار تمام شدن حجم، دکمه‌های مسیر دیگر، جابه‌جایی خودکار و برگشت؛ کد و تست با PyQt6 offscreen و کنترلر ساختگی روی لینوکس؛ با هسته‌ی واقعی، VPN mode و ویندوز **تست‌نشده**)
+- [ ] 16  ← **بخش بعدی**
 - [ ] 17
 - [ ] 18
 - [ ] 19
@@ -106,3 +107,13 @@
 - برای 15b: LanternAccount*.kt، LanternQuotaAlert.kt، LanternAutoSwitch.kt. دستورهای account/login/logout در lancore/README.md؛ همزمان با connect روی همان data-dir اجرا نشوند (engine_lantern.stop_query / _query_lock). بعد از ورود و خروج app_locations.json و app_quota.json پاک شوند.
 - برای بخش 16: پروفایل هندشیک یعنی پوشه و تنظیم جدا؛ توابع engine_lantern همین حالا data_dir می‌گیرند.
 - تست جدید: tools/test_lantern_ui.py
+- رفع خطای «orcore does not start» (بخش 10): orcore بدون آرگومان با کد 1 خارج می‌شود و pipefail کل خط تست را رد می‌کرد. در هر دو workflow و در «Smoke start» لینوکس اصلاح شد. تست Go، check کانفیگ sing-box و بیلد orcore قبل از این مرحله گذشته بودند؛ اجرای کامل workflow بعد از اصلاح هنوز **تست‌نشده**.
+- بخش 15b به 15b1 و 15b2 تقسیم شد.
+- 15b1: توابع حساب در engine_lantern.py، lantern_account / recreate_lantern در core.py، کارت حساب در تنظیمات ← Lantern. رمز فقط از stdin به lancore داده می‌شود و ذخیره نمی‌شود. ایمیل و نوع اشتراک در DATA_DIR/lantern/app_account.json. stop_query حالا تا آزاد شدن پوشه صبر می‌کند.
+- 15b1: برای 24: app_account.json حساب داخل پوشه‌ی lantern است؛ بررسی شود AppBackup.kt آن را می‌برد یا نه.
+- برای 15b2: LanternQuotaAlert.kt و LanternAutoSwitch.kt.
+- 15b2: lantern_switch.py (منطق، بدون Qt)، Switcher و QuotaSheet در ui_lantern.py، تنظیمات lantern_auto_* در core.py، سیگنال lantern_quota. وضعیت برگشت و هشدار در DATA_DIR/lantern_switch.json.
+- 15b2: چون پیام tray دکمه ندارد، دکمه‌ها در یک پنجره‌ی کوچک‌اند (اگر برنامه مخفی باشد، با باز کردن آن نشان داده می‌شود).
+- 15b2: در VPN mode هنگام جابه‌جایی TUN بسته و دوباره باز می‌شود؛ روی لینوکس و ویندوز واقعی تست شود (مثلاً درخواست دوباره‌ی دسترسی).
+- برای 22: دکمه‌ی بازنشانی Lantern تنظیم‌های جابه‌جایی را هم پاک می‌کند. برای 24: کلیدهای lantern_auto_* در بکاپ بیایند.
+- تست جدید: tools/test_lantern_switch.py (در مرحله‌ی UI tests هر دو workflow).

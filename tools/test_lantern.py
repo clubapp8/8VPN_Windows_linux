@@ -96,3 +96,39 @@ time.sleep(30)
     except core.Fatal as e:
         assert "lantern_err_missing" in str(e)
 print("OK")
+
+# account: saved state, and the three commands with a fake lancore
+d = os.path.join(tmp, "acc")
+el.store_locations(d, [{"tag": "t"}])
+el.store_account(d, "account", {"logged_in": False, "pro": False})
+assert el.cached_locations(d)                        # nothing changed: the list stays
+el.store_account(d, "login", {"logged_in": True, "pro": True, "email": "a@b.c", "expires_at": 5})
+assert el.saved_account(d) == {"email": "a@b.c", "pro": True, "expires_at": 5} and not el.cached_locations(d)
+assert not el.recreate(d) and os.path.isdir(d)       # signed in: refused
+el.store_account(d, "logout", {"logged_in": False})
+assert el.recreate(d) and not os.path.exists(d)
+if os.name != "nt":
+    fake = os.path.join(tmp, "lancore-account")
+    with open(fake, "w") as f:
+        f.write(f"""#!{sys.executable}
+import json, sys
+if sys.argv[1] == "login":
+    c = json.loads(sys.stdin.readline())
+    assert c["password"] not in " ".join(sys.argv)
+    if c["password"] == "bad":
+        print(json.dumps(dict(event="status", status="failed", error="refused"))); sys.exit(1)
+    if "remove_device" not in c:
+        print(json.dumps(dict(event="device_limit", devices=[dict(id="1", name="Old PC")]))); sys.exit(0)
+print(json.dumps(dict(event="account", logged_in=sys.argv[1] != "logout", pro=False, email="a@b.c")))
+""")
+    os.chmod(fake, 0o755)
+    log = []
+    run = lambda cmd, creds=None: el.run_account(fake, d, cmd, creds, log.append)
+    assert run("login", {"email": "a@b.c", "password": "bad"}) == (False, "refused", [])
+    assert run("login", {"email": "a@b.c", "password": "secret"}) == (True, "", [{"id": "1", "name": "Old PC"}])
+    assert not el.saved_account(d)["email"]
+    assert run("login", {"email": "a@b.c", "password": "secret", "remove_device": "1"}) == (True, "", [])
+    assert el.saved_account(d)["email"] == "a@b.c"
+    assert run("logout")[0] and not el.saved_account(d)["email"]
+    assert "secret" not in "".join(log) + open(os.path.join(d, "app_account.json")).read()
+print("account OK")

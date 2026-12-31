@@ -327,7 +327,8 @@ jobs:
         working-directory: orcore-dist
         run: |
           test "$(head -c 2 orcore.exe)" = "MZ" || { echo "orcore.exe is not a Windows executable"; exit 1; }
-          ./orcore.exe 2>&1 | grep -q 'usage: orcore' || { echo "orcore does not start"; exit 1; }
+          usage=$(./orcore.exe 2>&1 || true)
+          grep -q 'usage: orcore' <<<"$usage" || { echo "orcore does not start"; exit 1; }
           sha256sum orcore.exe | cut -d' ' -f1 > orcore.exe.sha256
           echo "$GITHUB_REPOSITORY@$GITHUB_SHA:orcore" > orcore.ref
           ls -l; cat orcore.exe.sha256 orcore.ref
@@ -547,6 +548,7 @@ jobs:
           python tools/test_openrung_ui.py
           python tools/test_lantern.py
           python tools/test_lantern_ui.py
+          python tools/test_lantern_switch.py
 
       - name: Build folder version
         shell: bash

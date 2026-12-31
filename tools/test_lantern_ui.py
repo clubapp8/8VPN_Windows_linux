@@ -54,3 +54,53 @@ for lang in ("fa", "en"):
     win.settings.open_section("lantern")
     win.home.refresh()
 print("OK")
+
+# account card: sign in, device limit, signed in, sign out asks twice
+import time
+from PyQt6.QtWidgets import QLineEdit
+from ui_kit import Btn, L
+core.LANCORE_EXE = __file__                  # "available"; the commands themselves are replaced
+S.set(language="en")
+calls = []
+
+
+def fake(command, creds=None):
+    calls.append((command, creds))
+    if command == "login" and "remove_device" not in creds:
+        return True, "", [{"id": "1", "name": "Old PC"}]
+    engine_lantern.store_account(data, command, {"logged_in": command != "logout", "email": "a@b.c", "pro": True})
+    return True, "", []
+
+
+win.ctl.lantern_account = fake
+win.settings.open_section("lantern")
+st = ui_lantern.account_of(win)
+
+
+def press(key, **kw):
+    text = L(key, **kw) if key else kw["text"]
+    app.processEvents()
+    next(b for b in win.settings.findChildren(Btn) if b.text().replace("&&", "&") == text and b.isEnabled()
+         and not b.isHidden() and b.parent() is not None).click()
+    for _ in range(100):
+        app.processEvents()
+        if not st.busy:
+            break
+        time.sleep(0.02)
+
+
+st.email, st.password = "a@b.c", "pw"
+press("lantern_sign_in")
+assert st.devices and calls[-1][0] == "login"
+press(None, text="Old PC")
+press("lantern_device_remove", v="Old PC")
+assert calls[-1][1]["remove_device"] == "1" and st.password == ""
+assert engine_lantern.saved_account(data)["email"] == "a@b.c"
+press("lantern_sign_out")
+assert st.confirm_logout and calls[-1][0] == "login"
+press("lantern_sign_out_confirm")
+assert calls[-1][0] == "logout" and not engine_lantern.saved_account(data)["email"]
+assert any(e.echoMode() == QLineEdit.EchoMode.Password for e in win.settings.findChildren(QLineEdit))
+S.set(language="fa")
+win.settings.build()
+print("account UI OK")

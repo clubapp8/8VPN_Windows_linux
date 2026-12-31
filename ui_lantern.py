@@ -1,5 +1,7 @@
 """Lantern interface (port of LanternLocationUi.kt and LanternSettingsUi.kt): server picker, routing mode,
 data bar and Settings -> Lantern. Depends only on core, engine_lantern, ui_kit, fx_locations_ui and ui_openrung."""
+import datetime
+import os
 import threading
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
@@ -7,6 +9,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QProgressBar, QVBoxL
 
 import core
 import engine_lantern
+import lantern_switch
 from core import S
 from fx_locations_ui import dialog_button, scrolling
 from ui_kit import L, Btn, Chips, Sheet, SwitchRow, pal
@@ -56,6 +59,313 @@ def routing_fields(add, put, enabled=True):
     add(_label(L("lantern_routing_smart_hint" if S.lantern_smart else "lantern_routing_full_hint")))
 
 
+# ---- used-up data: alert, switching by itself and the way back (TunnelService.kt)
+def switch_file() -> str:
+    return os.path.join(core.DATA_DIR, "lantern_switch.json")
+
+
+class QuotaSheet(Sheet):
+    """The other routes as buttons (the actions of Android's notification; a tray message has none)."""
+
+    def __init__(self, win, routes, on_pick):
+        super().__init__(win, L("lantern_data_used_up"))
+        self.v.addWidget(_label(L("lantern_quota_notif_text"), "sub"))
+        self.buttons = {}
+        for r in routes:
+            b = self.buttons[r] = Btn(lantern_switch.LABELS[r], "tonal")
+            b.clicked.connect(lambda _=False, r=r: (self.accept(), on_pick(r)))
+            self.v.addWidget(b)
+        self.v.addWidget(dialog_button(L("cancel"), self.reject))
+
+
+class Switcher(QObject):
+    def __init__(self, win):
+        super().__init__(win)
+        self.win, self.ctl = win, win.ctl
+        self.queue = []          # routes still to try if the one the app chose cannot connect
+        self.sheet = None
+        self.pending = False     # the alert came while the window was hidden
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.check_return)
+        self.timer.start(30000)
+
+    def _tell(self, title, text):
+        self.win.tray.showMessage(title, text, self.win.icon, 8000)
+
+    def _close(self):
+        self.pending = False
+        if self.sheet is not None:
+            self.sheet.close()
+            self.sheet = None
+
+    def _go(self, route):
+        core.S.set(route=route)
+        self.win.home.refresh()
+        self.win.mark_dirty("settings")
+        self.win.reconnect(auto=True)
+
+    def on_quota(self, q):
+        if not lantern_switch.used_up(q):
+            lantern_switch.clear_alert(switch_file())
+            self._close()
+            return
+        # events of a session that is already being left are ignored
+        if self.ctl.phase in ("idle", "stopping") or self.win._restart or self.ctl.cfg().route != "lantern":
+            return
+        targets = lantern_switch.targets(core.S, self.ctl.lantern_other_routes())
+        if targets:
+            self.switch(targets)
+        elif lantern_switch.alert_due(switch_file(), engine_lantern.reset_time(q.get("reset_at", ""))):
+            self.pending = True
+            self._tell(L("lantern_data_used_up"), L("lantern_quota_notif_text"))
+            if self.win.isVisible():
+                self.show_pending()
+
+    def show_pending(self):
+        if not self.pending:
+            return
+        self.pending = False
+        self.sheet = QuotaSheet(self.win, self.ctl.lantern_other_routes(), self.pick)
+        self.sheet.show()      # not exec: the connection goes on behind it
+
+    def pick(self, route):
+        """A route chosen by the person in the alert."""
+        self.queue = []
+        lantern_switch.forget_return(switch_file())
+        self._go(route)
+
+    def switch(self, targets):
+        """Data used up, or the route picked for that reason did not connect."""
+        route, self.queue = targets[0], targets[1:]
+        q = engine_lantern.saved_quota(core.lantern_dir()) or {}
+        lantern_switch.mark_switched(switch_file(), route, engine_lantern.reset_time(q.get("reset_at", "")))
+        self._close()
+        self.ctl._log(f"Lantern data is used up: switching to {lantern_switch.LABELS[route]}")
+        self._tell(L("lantern_data_used_up"), L("lantern_switched_to", v=lantern_switch.LABELS[route]))
+        self._go(route)
+
+    def _take_due(self, current) -> bool:
+        return lantern_switch.take_due(switch_file(), core.S, current, os.path.exists(core.LANCORE_EXE))
+
+    def _prepare_return(self, came):
+        self.queue = [came]
+        self.ctl.one_attempt = True
+        lantern_switch.clear_alert(switch_file())
+        self.ctl._log("Lantern data was renewed: going back to Lantern")
+
+    def check_return(self):
+        """While connected on another route: the data was renewed."""
+        if self.ctl.phase != "connected" or self.win._restart:
+            return
+        came = self.ctl.cfg().route
+        if came != "lantern" and self._take_due(came):
+            self._prepare_return(came)
+            self._tell(L("lantern_returned_title"), L("lantern_returned_text"))
+            self._go("lantern")
+
+    def on_user(self, connecting):
+        """The person pressed Connect or Disconnect."""
+        self.queue = []
+        self.ctl.one_attempt = False
+        if connecting:     # renewed while disconnected: connect with Lantern again
+            came = core.S.route
+            if came != "lantern" and self._take_due(came):
+                self._prepare_return(came)
+                core.S.set(route="lantern")
+                self.win.home.refresh()
+
+    def on_connected(self):
+        self.queue = []      # a later drop is handled as usual, not by moving on
+
+    def on_idle(self):
+        if self.queue and self.ctl.failed:
+            # like "Reconnect now": the old session's thread needs a moment to end, or start() does nothing
+            QTimer.singleShot(400, self._next)
+
+    def _next(self):
+        if not (self.queue and self.ctl.failed and self.ctl.phase == "idle"):
+            return      # the person did something meanwhile
+        if core.S.route == "lantern":       # the return did not connect: back to the route used before
+            route, self.queue = self.queue[0], []
+            self.ctl._log("Lantern did not connect: going back to the previous route")
+            self._go(route)
+        else:
+            self.switch(self.queue)
+
+
+def auto_switch_fields(add, win, put):
+    add(SwitchRow(L("lantern_auto_switch"), S.lantern_auto_switch, lambda v: put(lantern_auto_switch=bool(v))))
+    add(_label(L("lantern_auto_switch_hint")))
+    if not S.lantern_auto_switch:
+        return
+    usable = win.ctl.lantern_other_routes()
+    shown = [r for r in lantern_switch.order(S) if r in usable]
+    skip = lantern_switch.skipped(S)
+
+    def check(route, on):
+        names = skip - {route} if on else skip | {route}
+        put(lantern_auto_skip=",".join(sorted(names)))
+    for i, route in enumerate(shown):
+        row = QWidget()
+        h = QHBoxLayout(row)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.addWidget(SwitchRow(f"{i + 1}. {lantern_switch.LABELS[route]}", route not in skip,
+                              lambda v, r=route: check(r, v)), 1)
+        for arrow, j in (("↑", i - 1), ("↓", i + 1)):
+            b = Btn(arrow, "tonal")
+            b.setEnabled(0 <= j < len(shown))
+            if b.isEnabled():
+                b.clicked.connect(lambda _=False, a=route, c=shown[j]:
+                                  put(lantern_auto_order=lantern_switch.moved(S, a, c)))
+            h.addWidget(b)
+        add(row)
+    if all(r in skip for r in shown):
+        add(_label(L("lantern_auto_switch_none"), "err"))
+    add(SwitchRow(L("lantern_auto_return"), S.lantern_auto_return, lambda v: put(lantern_auto_return=bool(v))))
+    add(_label(L("lantern_auto_return_hint")))
+
+
+# ---- account (LanternAccountUi.kt)
+class Account(QObject):
+    """State of the account card. One per window, so a rebuild of Settings loses neither input nor result."""
+    finished = pyqtSignal(bool, str, list)
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+        self.busy = self.failed = self.confirm_logout = self.confirm_recreate = False
+        self.error, self.email, self.password = "", "", ""     # the password stays in memory only
+        self.devices, self.remove = [], None
+        self.finished.connect(self._done)
+
+    def redraw(self):
+        if self.win.settings.section == "lantern":
+            self.win.settings.build()
+
+    def run(self, command, remove_device=""):
+        if self.busy or self.win.ctl.phase != "idle":
+            return
+        creds = None
+        if command == "login":
+            if not (self.email.strip() and self.password):
+                return
+            creds = {"email": self.email.strip(), "password": self.password}
+            if remove_device:
+                creds["remove_device"] = remove_device
+        self.busy, self.failed, self.error = True, False, ""
+        self.devices, self.remove = [], None
+        self.confirm_logout = self.confirm_recreate = False
+        ctl = self.win.ctl
+
+        def work():
+            try:
+                if command == "recreate":
+                    result = ctl.recreate_lantern(), "", []
+                else:
+                    result = ctl.lantern_account(command, creds)
+            except Exception as e:
+                result = False, str(e), []
+            try:
+                self.finished.emit(*result)
+            except RuntimeError:     # the window is gone
+                pass
+        threading.Thread(target=work, daemon=True).start()
+        self.redraw()
+
+    def _done(self, answered, error, devices):
+        self.busy, self.failed, self.error, self.devices = False, not answered, error, devices
+        if engine_lantern.saved_account(core.lantern_dir())["email"]:
+            self.password = ""
+        self.win.home.refresh()
+        self.redraw()
+
+
+def account_of(win) -> Account:
+    if getattr(win, "_lantern_account", None) is None:
+        win._lantern_account = Account(win)
+    return win._lantern_account
+
+
+def _button(add, text, on_click, enabled):
+    b = Btn(text, "tonal")
+    b.setEnabled(enabled)
+    b.clicked.connect(lambda *_: on_click())
+    add(b)
+
+
+def _field(add, hint, value, on_text, enabled, secret=False):
+    e = QLineEdit(value)
+    e.setPlaceholderText(hint)
+    e.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
+    if secret:
+        e.setEchoMode(QLineEdit.EchoMode.Password)
+    e.setEnabled(enabled)
+    e.textChanged.connect(on_text)
+    add(e)
+
+
+def account_fields(add, win):
+    st = account_of(win)
+    user = engine_lantern.saved_account(core.lantern_dir())
+    available = os.path.exists(core.LANCORE_EXE)
+    idle = win.ctl.phase == "idle"
+    enabled = idle and available and not st.busy
+    add(_label(L("lantern_account"), "sub"))
+
+    def ask(attr):
+        setattr(st, attr, True)
+        st.redraw()
+
+    if user["email"]:
+        add(_label(user["email"], "sub"))
+        add(_label(L("lantern_plan_pro" if user["pro"] else "lantern_plan_free")))
+        if user["pro"] and user["expires_at"] > 0:
+            try:
+                day = datetime.date.fromtimestamp(user["expires_at"]).isoformat()
+                add(_label(L("lantern_expires", v=day)))
+            except (OverflowError, OSError, ValueError):
+                pass
+        _button(add, L("lantern_account_refresh"), lambda: st.run("account"), enabled)
+        _button(add, L("lantern_sign_out_confirm" if st.confirm_logout else "lantern_sign_out"),
+                lambda: st.run("logout") if st.confirm_logout else ask("confirm_logout"), enabled)
+    else:
+        add(_label(L("lantern_account_hint")))
+
+        def typed(attr, value):
+            setattr(st, attr, value)
+            st.remove = None     # a device chosen for other credentials
+        _field(add, L("lantern_email"), st.email, lambda v: typed("email", v), enabled)
+        _field(add, L("lantern_password"), st.password, lambda v: typed("password", v), enabled, secret=True)
+        _button(add, L("lantern_sign_in"), lambda: st.run("login"), enabled)
+        if st.devices:
+            add(_label(L("lantern_device_limit"), "err"))
+
+            def choose_device(d):
+                st.remove = d
+                st.redraw()
+            for d in st.devices:
+                _button(add, d["name"] or d["id"], lambda d=d: choose_device(d), enabled)
+            if st.remove:
+                name = st.remove["name"] or st.remove["id"]
+                _button(add, L("lantern_device_remove", v=name),
+                        lambda: st.run("login", st.remove["id"]) if st.remove else None, enabled)
+    if st.busy:
+        add(_label(L("lantern_account_busy")))
+    if st.failed:
+        why = L("lantern_account_busy") if st.error == engine_lantern.BUSY else st.error
+        add(_label("\n".join(x for x in (L("lantern_account_failed"), why) if x), "err"))
+    if not available:
+        add(_label(L("lantern_err_missing"), "err"))
+    elif not idle:
+        add(_label(L("lantern_account_locked")))
+    # a new anonymous account repairs a broken one; a signed-in one has to sign out first
+    if not user["email"]:
+        if st.confirm_recreate:
+            add(_label(L("lantern_recreate_warn"), "err"))
+        _button(add, L("lantern_recreate_confirm" if st.confirm_recreate else "lantern_recreate"),
+                lambda: st.run("recreate") if st.confirm_recreate else ask("confirm_recreate"), enabled)
+
+
 def settings_panel(add, win, put):
     """Settings -> Lantern. Changes of routing and ad blocking apply from the next connection."""
     location_fields(add, win, put)
@@ -65,9 +375,16 @@ def settings_panel(add, win, put):
         add(_label(L("lantern_skip_direct_hint")))
     add(SwitchRow(L("lantern_ad_block"), S.lantern_ad_block, lambda v: put(lantern_ad_block=bool(v))))
     add(_label(L("lantern_ad_block_hint")))
+    auto_switch_fields(add, win, put)
+    account_fields(add, win)
     b = Btn(L("lantern_reset"), "tonal", icon="settings")
     # the chosen server and the data allowance stay (LanternCore.resetSettings)
-    b.clicked.connect(lambda *_: put(lantern_smart=False, lantern_ad_block=False, lantern_skip_direct=False))
+
+    def reset():
+        lantern_switch.forget_return(switch_file())
+        put(lantern_smart=False, lantern_ad_block=False, lantern_skip_direct=False, lantern_auto_switch=False,
+            lantern_auto_order="", lantern_auto_skip="", lantern_auto_return=False)
+    b.clicked.connect(lambda *_: reset())
     add(b)
 
 

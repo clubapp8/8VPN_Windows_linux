@@ -1740,6 +1740,9 @@ class MainWindow(QWidget):
         self.tray.setContextMenu(self.tray_menu)
         self.tray.show()
         ctl.status.connect(self.on_status)
+        self.switcher = ui_lantern.Switcher(self)
+        ctl.lantern_quota.connect(self.switcher.on_quota)
+        self.tray.messageClicked.connect(self.show_window)
 
         self.refresh()
 
@@ -1783,7 +1786,11 @@ class MainWindow(QWidget):
             self.mark_dirty("settings")  # show / hide the "applies next time" note (built when opened)
         if phase == "idle" and self._restart:
             self._restart = False
-            QTimer.singleShot(400, self.toggle)  # "Reconnect now": start again once the old session is gone
+            QTimer.singleShot(400, lambda: self.toggle(auto=True))  # "Reconnect now": start again once the old session is gone
+        elif phase == "idle":
+            self.switcher.on_idle()
+        elif phase == "connected":
+            self.switcher.on_connected()
 
     def paintEvent(self, _):
         c = pal()
@@ -1826,8 +1833,11 @@ class MainWindow(QWidget):
         self.stack.setCurrentWidget(self.logs)
 
     # ---- actions
-    def toggle(self):
+    def toggle(self, _checked=False, auto=False):
+        """auto: started by the app itself, not by the person."""
         h = self.home
+        if not auto:
+            self.switcher.on_user(self.ctl.phase == "idle")
         if self.ctl.phase == "idle":
             h._err = ""
             h._reason = ""
@@ -1858,10 +1868,12 @@ class MainWindow(QWidget):
             self._restart = False   # a manual disconnect cancels a pending "Reconnect now"
             self.ctl.stop()
 
-    def reconnect(self):
+    def reconnect(self, _checked=False, auto=False):
         """Apply changed settings right away: stop the running connection, then connect again."""
+        if not auto:
+            self.switcher.queue = []
         if self.ctl.phase == "idle":
-            self.toggle()
+            self.toggle(auto=auto)
         elif self.ctl.phase != "stopping":
             self._restart = True
             self.ctl.stop()
@@ -1894,6 +1906,7 @@ class MainWindow(QWidget):
         self.showNormal()
         self.raise_()
         self.activateWindow()
+        self.switcher.show_pending()
 
     def toggle_window(self):
         self.hide() if self.isVisible() else self.show_window()

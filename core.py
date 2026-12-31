@@ -120,6 +120,8 @@ DEFAULTS = {
     "or_refresh_hours": engine_openrung.DEFAULT_REFRESH_HOURS,
     # Lantern: chosen server tag ("" = automatic), smart routing, ad blocking, and (smart only) skip-direct
     "lantern_server": "", "lantern_server_cc": "", "lantern_server_city": "", "lantern_smart": False, "lantern_ad_block": False, "lantern_skip_direct": False,
+    # Lantern data used up: switch by itself (off), order / unchecked routes, and go back after the reset
+    "lantern_auto_switch": False, "lantern_auto_order": "", "lantern_auto_skip": "", "lantern_auto_return": False,
     "exit_loc": "",              # --exit-loc on Aether -> Psiphon / Tor: "!IR" blocks, "DE,NL" allows only; "" = off
     "route": "aether",           # aether | aether_psiphon | aether_tor | psiphon_only | psiphon_reverse | tor_only | tor_reverse
     "protocol": "masque",        # wg | masque | gool | gool_classic | mim
@@ -2333,12 +2335,15 @@ class Controller(QObject):
     ping = pyqtSignal(int)              # ms, -1 = unknown
     traffic = pyqtSignal(float, float)  # download B/s, upload B/s
     exit_info = pyqtSignal(str)
+    lantern_quota = pyqtSignal(dict)    # every "datacap" event of the running lancore
     speed = pyqtSignal(float)           # link speed B/s, -1 = measuring / unknown
 
     def __init__(self):
         super().__init__()
         _ACTIVE[:] = [self]
         self.phase = "idle"
+        self.failed = False              # the last session ended by itself without ever connecting
+        self.one_attempt = False         # the next session gives up after one attempt (return to Lantern)
         self.logs = deque(maxlen=500)
         self._thread = None
         self._stop = threading.Event()
@@ -2450,6 +2455,7 @@ class Controller(QObject):
             self._log("no WARP identity yet: registration may need several attempts")
         failures = cycle = 0
         ever_up = force_fresh = False
+        once, self.one_attempt, self.failed = self.one_attempt, False, False
         self._psi_slot = 0
         self._net_changed.clear()
         clear_cache_if_new_network(self._log)
@@ -2537,6 +2543,9 @@ class Controller(QObject):
                     self._psi_slot += 1
                     self._log("Psiphon could not open its data folder: the next attempt uses a fresh one")
                 self._teardown()
+                if once and not ever_up:     # nobody may be watching, and the VPN is off meanwhile
+                    self.message.emit("connect_failed")
+                    break
                 if failures >= tries:
                     failures = 0
                     cycle += 1
@@ -2562,6 +2571,7 @@ class Controller(QObject):
             self.message.emit("connect_failed")
         finally:
             watch_stop.set()
+            self.failed = not ever_up and not self._stop.is_set()
             self._set("stopping") if self._stop.is_set() else None
             self._teardown()
             self._gateway.stop()
@@ -2736,6 +2746,17 @@ class Controller(QObject):
         self._log("Aether is up, starting Firefox VPN behind it")
         return self._launch_firefox(s, upstream=f"127.0.0.1:{AETHER_FX_PORT}")
 
+    def lantern_other_routes(self) -> list:
+        """Routes that can be used instead of Lantern right now (LanternQuotaAlert.otherRoutes)."""
+        s, out = S, []
+        if os.path.exists(ORCORE_EXE) and os.path.exists(SINGBOX_EXE):
+            out.append("openrung")
+        # the Go engine of WARP needs a registered device first
+        if s.warp_engine != "go" or (os.path.exists(WARPCORE_EXE)
+                                     and os.path.isfile(engine_warp.config_path(DATA_DIR))):
+            out.append("warp")
+        return out + ["psiphon_only"]
+
     def lantern_server_in_use(self):
         """{tag, auto, country_code, city} while lancore runs, else None."""
         c = self._lantern
@@ -2750,6 +2771,20 @@ class Controller(QObject):
             return False
         return engine_lantern.fetch_locations(LANCORE_EXE, lantern_dir(), self._log,
                                               env=child_env(), creationflags=NO_WINDOW)
+
+    def lantern_account(self, command: str, creds=None):
+        """Blocking "account" / "login" / "logout", only while disconnected: (answered, error, devices)."""
+        if self.phase != "idle" or not os.path.exists(LANCORE_EXE):
+            return False, "", []
+        return engine_lantern.run_account(LANCORE_EXE, lantern_dir(), command, creds, self._log,
+                                          env=child_env(), creationflags=NO_WINDOW)
+
+    def recreate_lantern(self) -> bool:
+        if self.phase != "idle":
+            return False
+        ok = engine_lantern.recreate(lantern_dir())
+        self._log("Lantern account: " + ("data deleted" if ok else "could not delete data"))
+        return ok
 
     def select_lantern(self, tag: str):
         """A new server while connected ("" = automatic); the running session keeps it for reconnects."""
@@ -2772,6 +2807,7 @@ class Controller(QObject):
         self._stop_lantern()
         core = engine_lantern.LanternCore(LANCORE_EXE, lantern_dir(), self._log,
                                           env=child_env(), creationflags=NO_WINDOW)
+        core.on_quota = self.lantern_quota.emit
         try:
             core.start(s.socks_port, server=server, smart=s.lantern_smart, ad_block=s.lantern_ad_block,
                        skip_direct=s.lantern_skip_direct)
