@@ -26,6 +26,8 @@ from collections import deque
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+import engine_warp
+
 from gateway import ShareGateway
 
 APP_NAME = "8VPN"
@@ -85,6 +87,7 @@ PROXY_BACKUP = os.path.join(DATA_DIR, "proxy_backup.json")
 AETHER_EXE = os.path.join(CORE_DIR, "aether" + EXE)
 AETHER250_EXE = os.path.join(CORE_DIR, "aether250" + EXE)
 FXCORE_EXE = os.path.join(CORE_DIR, "fxcore" + EXE)
+WARPCORE_EXE = os.path.join(CORE_DIR, "warpcore" + EXE)
 FX_DATA_DIR = os.path.join(DATA_DIR, "firefox")      # fxcore data folder: %APPDATA%\\8VPN\\firefox (Windows), ~/.config/8VPN/firefox (Linux)
 SINGBOX_EXE = os.path.join(CORE_DIR, "sing-box" + EXE)
 WINTUN_DLL = os.path.join(CORE_DIR, "wintun.dll")
@@ -166,6 +169,7 @@ DEFAULTS = {
     "fx_alert_percent": 90,      # alert when an account used this share of its data (0 = alerts off)
     "schema": 0,
 }
+DEFAULTS.update(engine_warp.DEFAULTS)   # warp_*: the WARP tab
 SCHEMA = 8
 
 PROTOCOLS = [
@@ -207,6 +211,8 @@ ROUTES = {r.name: r for r in (
     # Firefox VPN: its own core, never chained with Psiphon / Tor. "aether_firefox" = Aether feeds fxcore (-upstream).
     Route("firefox", "firefox", 0, 0, 1, 0, "Firefox VPN", 1),
     Route("aether_firefox", "aether", 0, 0, 0, 0, "Aether → Firefox", 1),
+    # WARP over MASQUE: never chained, TCP only. settings warp_engine: Aether 2.5.0 or the standalone warpcore.
+    Route("warp", "warp", 0, 0, 0, 0, "WARP"),
 )}
 
 
@@ -263,10 +269,22 @@ class Eff:
         return o[k] if k in o else getattr(self.__dict__["_b"], k)
 
 
+def warp_go(s) -> bool:
+    """The WARP tab runs on warpcore (not on Aether)."""
+    return route_of(s).name == "warp" and s.warp_engine == "go"
+
+
+def core_ver(s) -> str:
+    """Aether version a session uses: the WARP tab stays on 2.5.0 whatever the Aether tab is set to."""
+    return AETHER_250 if route_of(s).name == "warp" else s.aether_ver
+
+
 def active_label(s=None) -> str:
     s = s or S
     r = route_of(s)
     proto = dict(PROTOCOLS).get(s.protocol, s.protocol)
+    if r.name == "warp":
+        return "WARP · MASQUE" if warp_go(s) else "WARP · Aether · MASQUE"
     return {"aether": proto, "aether_psiphon": f"{proto} → Psiphon", "aether_tor": f"{proto} → Tor",
             "psiphon_reverse": "Psiphon → MASQUE (HTTP/2)", "tor_reverse": "Tor → MASQUE (HTTP/2)"}.get(r.name, r.label)
 
@@ -359,6 +377,7 @@ class Settings:
         d["exit_loc"] = clean_exit_loc(d["exit_loc"])
         if d["route"] not in ROUTES:
             d["route"] = "aether"
+        engine_warp.sanitize(d)
         if not (1024 <= d["http_port"] <= 65535) or d["http_port"] in (d["socks_port"], TOR_PORT, PSIPHON_PORT):
             d["http_port"] = 1822 if d["socks_port"] != 1822 else 1823
         for k in ("max_tries", "ping_fails", "ping_interval", "mtu", "retry_delay_ms"):
@@ -779,8 +798,8 @@ def free_port(port: int, log=print) -> bool:
     return False
 
 
-CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
-HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
+CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
+HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "warpcore", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
 
 
 def _is_core_proc(p, want) -> bool:
@@ -1584,6 +1603,8 @@ def singbox_config(s, stack=None) -> dict:
     if r.tor:
         rules.append({"network": "udp", "action": "reject"})  # Tor has no UDP at all
     rules.append({"ip_is_private": True, "outbound": "direct"})
+    if r.name == "warp":
+        rules.append({"network": "udp", "action": "reject"})   # the WARP tab is TCP only (LAN UDP stays direct)
     return {
         "log": {"level": "warn", "timestamp": True},
         "dns": {
@@ -2288,6 +2309,7 @@ class Controller(QObject):
         self._stalls = 0                 # TUN data stalls seen in this session
         self._psiphon_ready = False
         self._socks_ready = False        # Aether validated the tunnel and opened its SOCKS port
+        self._warp_ready = False         # warpcore printed WARPCORE_READY
         self._datastore_failed = False   # Psiphon could not open its database (a helper holds the lock)
         self._psi_slot = 0
         self._proxy_on = False
@@ -2370,7 +2392,8 @@ class Controller(QObject):
         self._fx_chained = False         # every session starts with the direct way (Android: fxChained = false)
         LOCAL["host"] = local_of(socks_bind(s))
         tries = s.tries()
-        if not route_of(s).no_warp and identity_missing(s.aether_ver) and not _identity_files(_identity_dir(s.aether_ver)):
+        ver = core_ver(s)
+        if not route_of(s).no_warp and not warp_go(s) and identity_missing(ver) and not _identity_files(_identity_dir(ver)):
             # First registration goes through api.cloudflareclient.com, which the network often resets:
             # give it more attempts before giving up.
             tries = max(tries, 8)
@@ -2517,8 +2540,15 @@ class Controller(QObject):
         if not (IS_WIN or IS_LINUX):
             raise Fatal("windows_only")
         fx_route = uses_firefox(s)
-        if not os.path.exists(aether_exe(s)) and (not fx_route or route_of(s).name == "aether_firefox"):
-            raise Fatal("core_missing")
+        if warp_go(s):
+            if not os.path.exists(WARPCORE_EXE):
+                raise Fatal("core_missing")
+            if not os.path.isfile(engine_warp.config_path(DATA_DIR)):
+                raise Fatal("warp_err_no_identity")
+        else:
+            exe = AETHER250_EXE if route_of(s).name == "warp" else aether_exe(s)
+            if not os.path.exists(exe) and (not fx_route or route_of(s).name == "aether_firefox"):
+                raise Fatal("core_missing")
         if fx_route:
             if not os.path.exists(FXCORE_EXE):
                 raise Fatal("core_missing")
@@ -2601,6 +2631,12 @@ class Controller(QObject):
             return False
         if r.name == "aether_firefox":
             return self._launch_chained(s, fresh)
+        if r.name == "warp":
+            if warp_go(s):
+                return self._launch_warpcore(s)
+            inner = Eff(s)
+            inner.over(**engine_warp.aether_overrides(s, sni_names))
+            return self._launch_aether(inner, fresh)
         return self._launch_aether(s, fresh)
 
     FX_MIN_BPS = 20 * 1024   # below this the direct Mozilla path counts as throttled (bytes/s)
@@ -2688,6 +2724,29 @@ class Controller(QObject):
                 self._sleep(1.0)
                 continue
             self._sleep(0.5 if (r.psiphon or r.tor) and not self._psiphon_ready and waited < 60 else 0.12)
+        return False
+
+    def _launch_warpcore(self, s) -> bool:
+        """Runs warpcore on the app's SOCKS port; it is up once it prints WARPCORE_READY (TunnelService.startWarp).
+        The process is kept in self._aether, so monitoring and teardown treat it like Aether."""
+        cfg_path = engine_warp.config_path(DATA_DIR)
+        args = engine_warp.core_args(s, cfg_path, f"{socks_bind(s)}:{s.socks_port}",
+                                     f"{http_bind(s)}:{s.http_port}" if http_on(s) else "")
+        self._warp_ready = False
+        self._log("exec: warpcore " + " ".join(args))
+        self._aether = subprocess.Popen(
+            [WARPCORE_EXE] + args, cwd=os.path.dirname(cfg_path),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW, env=child_env())
+        threading.Thread(target=self._pump, args=(self._aether, "warp"), daemon=True).start()
+        t0 = time.time()
+        while not self._stop.is_set() and time.time() - t0 < 30:
+            if self._aether is None or self._aether.poll() is not None:
+                code = self._aether.returncode if self._aether else "?"
+                self._log(f"warpcore exited (code {code})")
+                return False
+            if self._warp_ready and port_open(s.socks_port):
+                return True
+            self._sleep(0.3)
         return False
 
     def _launch_firefox(self, s, upstream: str = None) -> bool:
@@ -2891,6 +2950,8 @@ class Controller(QObject):
                         self._sb_started = True
                     if not _sb_keep.search(line):
                         continue
+                if tag == "warp" and "WARPCORE_READY" in line:
+                    self._warp_ready = True
                 if tag == "aether":
                     if "psiphon is ready" in line:
                         self._psiphon_ready = True

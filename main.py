@@ -888,6 +888,8 @@ class HomePage(QWidget):
             add(field(L("psiphon_mode"), Chips([("auto", L("auto")), ("cdn", "CDN")], S.psiphon_mode, lambda x: self.put(psiphon_mode=x))))
         elif r.family == "firefox":
             pass    # one route only; the server choice is added below
+        elif r.family == "warp":
+            pass    # one route only; its options are not in the interface yet
         else:
             add(route(("tor_only", "tor_reverse")))
             add(field(L("bridges"), Chips([("auto", L("auto")), ("always", L("always")), ("never", L("never")),
