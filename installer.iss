@@ -41,6 +41,7 @@ Filename: "{app}\8VPN.exe"; Description: "Launch 8 VPN"; Flags: nowait postinsta
 [UninstallRun]
 Filename: "schtasks"; Parameters: "/Delete /TN 8VPN /F"; Flags: runhidden; RunOnceId: "DelTask"
 Filename: "taskkill"; Parameters: "/F /IM aether.exe"; Flags: runhidden; RunOnceId: "KillAether"
+Filename: "taskkill"; Parameters: "/F /IM aether250.exe"; Flags: runhidden; RunOnceId: "KillAether250"
 Filename: "taskkill"; Parameters: "/F /IM sing-box.exe"; Flags: runhidden; RunOnceId: "KillSingbox"
 Filename: "taskkill"; Parameters: "/F /IM fxcore.exe"; Flags: runhidden; RunOnceId: "KillFxcore"
 Filename: "taskkill"; Parameters: "/F /IM 8VPN.exe"; Flags: runhidden; RunOnceId: "KillApp"

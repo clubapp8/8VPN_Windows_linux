@@ -81,6 +81,7 @@ SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 PROXY_BACKUP = os.path.join(DATA_DIR, "proxy_backup.json")
 
 AETHER_EXE = os.path.join(CORE_DIR, "aether" + EXE)
+AETHER250_EXE = os.path.join(CORE_DIR, "aether250" + EXE)
 FXCORE_EXE = os.path.join(CORE_DIR, "fxcore" + EXE)
 FX_DATA_DIR = os.path.join(DATA_DIR, "firefox")      # fxcore data folder: %APPDATA%\\8VPN\\firefox (Windows), ~/.config/8VPN/firefox (Linux)
 SINGBOX_EXE = os.path.join(CORE_DIR, "sing-box" + EXE)
@@ -738,8 +739,8 @@ def free_port(port: int, log=print) -> bool:
     return False
 
 
-CORE_PROCS = tuple(n + EXE for n in ("aether", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
-HELPER_PROCS = tuple(n + EXE for n in ("aether", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
+CORE_PROCS = tuple(n + EXE for n in ("aether", "aether250", "sing-box", "psiphon-tunnel-core", "lyrebird", "fxcore"))
+HELPER_PROCS = tuple(n + EXE for n in ("aether", "aether250", "psiphon-tunnel-core", "lyrebird", "fxcore"))   # everything except the TUN
 
 
 def _is_core_proc(p, want) -> bool:

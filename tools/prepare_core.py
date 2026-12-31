@@ -181,6 +181,35 @@ def extract_tar(path, to):
             t.extractall(to)
 
 
+def place_aether250():
+    """Copies the workflow-built Aether 2.5.0 to core/aether250 (header and sha256 checked).
+    Set AETHER250_OPTIONAL=1 to continue without it (local development only)."""
+    dist = os.environ.get("AETHER250_DIST") or os.path.join(ROOT, "aether250-dist")
+    exe = os.path.join(dist, "aether250" + EXE)
+    if not os.path.isfile(exe):
+        if os.environ.get("AETHER250_OPTIONAL") == "1":
+            return None
+        raise SystemExit(f"aether250{EXE} not found at {exe} (built by the workflow's aether250 job)")
+    with open(exe, "rb") as f:
+        data = f.read()
+    if not data.startswith(MAGIC):
+        raise SystemExit(f"{exe} is not a {KIND} executable")
+    got = hashlib.sha256(data).hexdigest()
+    if os.path.isfile(exe + ".sha256"):
+        with open(exe + ".sha256", encoding="utf-8") as f:
+            want = f.read().strip()
+        if got != want:
+            raise SystemExit(f"aether250{EXE} sha256 mismatch: expected {want}, got {got}")
+    shutil.copy2(exe, os.path.join(CORE, "aether250" + EXE))
+    ref_file = os.path.join(dist, "aether250.ref")
+    ref = "unknown"
+    if os.path.isfile(ref_file):
+        with open(ref_file, encoding="utf-8") as f:
+            ref = f.read().strip()
+    print(f"aether250{EXE} placed ({len(data)} bytes, sha256 {got[:16]}..., {ref})")
+    return ref
+
+
 def main():
     shutil.rmtree(CORE, ignore_errors=True)
     shutil.rmtree(DL, ignore_errors=True)
@@ -216,9 +245,12 @@ def main():
         if not wt:
             raise SystemExit("wintun.dll (amd64) not found")
         shutil.copy2(wt[0], os.path.join(CORE, "wintun.dll"))
+    a250 = place_aether250()
     fx = place_fxcore()
     with open(os.path.join(CORE, "versions.txt"), "w", encoding="utf-8") as f:
         f.write(f"aether={aether_label}\nsingbox={SINGBOX_VERSION}\n")
+        if a250:
+            f.write(f"aether250={a250}\n")
         if not LINUX:
             f.write(f"wintun={WINTUN_VERSION}\n")
         if fx:

@@ -21,6 +21,8 @@ on:
         default: "2212663cf68e01cc0361aa89435df3056de2003d"
 
 env:
+  AETHER250_REPO: CluvexStudio/Aether
+  AETHER250_REF: 88393a60b4976f334446ce59f125fa7426fa4ec7   # v2.5.0
   AETHER_REPO: ${{ inputs.aether_repo || 'clubapp8/8_Aether' }}
   AETHER_REF: ${{ inputs.aether_ref || 'main' }}
   SINGBOX_VERSION: ${{ inputs.singbox_version || '1.13.21' }}
@@ -162,8 +164,58 @@ jobs:
           path: aether-dist/
           if-no-files-found: error
 
+  # Second Aether core (2.5.0, upstream), the same pair as the Android app. 2.5.0 has --handshake-via.
+  aether250:
+    name: Aether 2.5.0 core (windows-amd64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Aether 2.5.0
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ env.AETHER250_REPO }}
+          ref: ${{ env.AETHER250_REF }}
+          path: aether250-src
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: false
+
+      - uses: ilammy/setup-nasm@v1
+
+      - uses: lukka/get-cmake@latest
+
+      - name: Build Aether 2.5.0 (Rust, with Tor)
+        shell: bash
+        working-directory: aether250-src/aether
+        run: |
+          grep -q '^version = "2.5.0"' Cargo.toml || { echo "this is not Aether 2.5.0"; exit 1; }
+          cargo build --release --features tor --target x86_64-pc-windows-msvc
+          mkdir -p "$GITHUB_WORKSPACE/aether250-dist"
+          cp target/x86_64-pc-windows-msvc/release/aether.exe "$GITHUB_WORKSPACE/aether250-dist/aether250.exe"
+
+      - name: Check and fingerprint the binary
+        shell: bash
+        working-directory: aether250-dist
+        run: |
+          test "$(head -c 2 aether250.exe | tail -c 2)" = "MZ" || { echo "not a Windows executable"; exit 1; }
+          sha256sum aether250.exe | cut -d' ' -f1 > aether250.exe.sha256
+          echo "${{ env.AETHER250_REPO }}@${{ env.AETHER250_REF }}" > aether250.ref
+          ls -l; cat aether250.exe.sha256 aether250.ref
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: aether250-windows-amd64
+          path: aether250-dist/
+          if-no-files-found: error
+
   build:
-    needs: [fxcore, aether, aether-pt]
+    needs: [fxcore, aether, aether250, aether-pt]
     runs-on: windows-latest
     permissions:
       contents: write
@@ -212,6 +264,12 @@ jobs:
         with:
           name: aether-windows-amd64
           path: aether-dist
+
+      - name: Download Aether 2.5.0
+        uses: actions/download-artifact@v5
+        with:
+          name: aether250-windows-amd64
+          path: aether250-dist
 
       - name: Download Psiphon and Lyrebird (built by the aether-pt job)
         uses: actions/download-artifact@v5
